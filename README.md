@@ -85,6 +85,14 @@ The report includes the dataset fingerprint, chronological training windows, per
 
 - Behavioural diversity is measured from observed returns by market regime, trade frequency, exposure and drawdown. Structurally different expression trees that trade alike share a behavioural niche.
 - Elites are selected from distinct behavioural niches before the remaining elite slots are filled by fitness rank. Mutation probability adapts to behavioural diversity (30%, 45%, or 60%) to increase exploration when behaviour collapses.
-- A bounded persistent memory records repeated behavioural outcomes, mean/best fitness, and failure frequency. Repeatedly weak behaviours receive a small selection penalty; unseen behaviours receive a small exploration bonus. The default file is reports/behavior_memory.json, loaded at the start of fresh experiments and updated after every generation. It is also embedded in checkpoints and restored on resume. Use --memory PATH to choose another store.
+- A bounded persistent memory records repeated behavioural outcomes, mean/best fitness, and failure frequency. Repeatedly weak behaviours receive a small selection penalty; unseen behaviours receive a small exploration bonus. The default base path is reports/behavior_memory.json. Each experiment writes to a separate scope-specific file derived from the dataset fingerprint, fee, slippage and training-fold count. Memory is embedded in checkpoints and restored on resume. Use --memory PATH to choose another base path.
 - The report records regime labels, behavioural diversity, memory observation counts, and per-generation diversity. The memory is experimental selection guidance, not a learned causal explanation of market moves and not evidence of predictive skill.
 - Market-regime labels are retrospective descriptors of each training window (trend and volatility). They are used only to group historical evaluation results; they are not future-known trading signals.
+
+
+## Stage 09 — Dataset-scoped evolutionary memory
+
+- Persistent behaviour memory is isolated by a deterministic scope containing the complete OHLCV dataset SHA-256, fee rate, slippage and training-fold count. A change in any of these creates a different memory file, preventing outcomes from one market or execution-cost model from biasing another.
+- The `--memory` argument now specifies a **base path**. For example, `--memory reports/behavior_memory.json` creates files such as `reports/behavior_memory.<scope-id>.json`. Multiple datasets can safely share the same base path without overwriting one another.
+- The on-disk memory envelope is version 2 and validates its scope before loading. Older unscoped version-1 memory files are not imported automatically because their market provenance is unknown; they remain untouched. Checkpoint-embedded memory remains authoritative when resuming an experiment.
+- This isolation improves experimental integrity; it does not increase predictive skill or establish that a behaviour will remain profitable.
