@@ -4,8 +4,3 @@ __pycache__/
 .venv/
 venv/
 *.egg-info/
-reports/*.json
-reports/*.html
-!reports/.gitkeep
-data/*.csv
-!data/.gitkeep

@@ -23,6 +23,28 @@ python -m venv .venv
 python -m pip install -e ".[dev]"
 ```
 
+## Download historical Binance Spot data
+
+The built-in downloader uses Binance's public **Spot** archive (not Futures), requires no API key, and converts the original 12-column ZIP files into the six-column CSV format used by OmarBotAI. It handles the Spot timestamp change from milliseconds to microseconds, merges archives, sorts candles, and removes duplicate open times. Network downloads use a 180-second per-archive timeout and retry transient failures up to five times with increasing delays. Progress is printed by month. Historical CSV files stay local and are excluded from Git.
+
+```powershell
+omarbotai download --symbol BTCUSDT --interval 1h --years 5
+```
+
+The default output is `data/BTCUSDT_1h.csv`. If your connection to Binance's archive is slow, increase the timeout or retry count, for example `--timeout 300 --retries 8`. You can choose another symbol, timeframe, period, or output path:
+
+```powershell
+omarbotai download --symbol ETHUSDT --interval 15m --years 3 --out data/ETHUSDT_15m.csv
+```
+
+After downloading, start the evolutionary run:
+
+```powershell
+omarbotai --data data/BTCUSDT_1h.csv --population 1000 --generations 20
+```
+
+The downloader uses completed UTC days; the most recent in-progress day is not included.
+
 ## Run
 
 CSV requirements: `open,high,low,close,volume`; `timestamp` is optional. Data must be chronological and use one consistent timeframe and market.

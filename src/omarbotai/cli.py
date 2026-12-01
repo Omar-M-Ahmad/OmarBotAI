@@ -1,5 +1,5 @@
 from __future__ import annotations
-import argparse,json,random
+import argparse,json,random,sys
 from .market import load_csv,Bar
 from .evolution import evolve
 from .report import write_report
@@ -15,6 +15,10 @@ def synthetic_bars(n:int=1800,seed:int=7)->list[Bar]:
     return out
 
 def main()->None:
+    if len(sys.argv) > 1 and sys.argv[1] == "download":
+        from .data_downloader import main as download_main
+        download_main(sys.argv[2:])
+        return
     ap=argparse.ArgumentParser(prog="omarbotai",description="Evolve original spot-trading logic from raw OHLCV data")
     ap.add_argument("--data",help="CSV with timestamp (optional), open, high, low, close, volume")
     ap.add_argument("--population",type=int,default=1000); ap.add_argument("--generations",type=int,default=20)
