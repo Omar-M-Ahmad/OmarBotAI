@@ -38,6 +38,12 @@ def test_evolution_uses_three_chronological_segments_and_checkpoint(tmp_path):
     assert len(set(fold_starts)) == 3
     assert len(result["benchmarks"]["training"]["folds"]) == 3
     assert "diagnostic holdout" in result["warning"]
+    if result["selection"]["accepted"]:
+        assert result["winner"]["test"] is not None
+        assert "test" in result["benchmarks"]
+    else:
+        assert result["winner"]["test"] is None
+        assert "test" not in result["benchmarks"]
     assert result["candidate_count"] == len(result["finalists"])
     from omarbotai.genetics import Genome, genome_signature
     signatures = [genome_signature(Genome.from_dict(item["genome"])) for item in result["finalists"]]

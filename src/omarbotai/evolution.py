@@ -17,7 +17,7 @@ from .genetics import Genome, crossover, genome_signature, mutate, species_signa
 from .market import Bar, build_features, features_to_arrays
 
 ProgressCallback = Callable[[dict], None]
-CHECKPOINT_VERSION = 2
+CHECKPOINT_VERSION = 3
 DEFAULT_FINALIST_COUNT = 25
 
 
@@ -137,10 +137,45 @@ def _evaluate_training_windows(
     }
 
 
+def _selection_rejection_reasons(
+    train: dict,
+    validation: dict,
+    min_validation_trades: int,
+    min_profitable_folds: int,
+    min_validation_return_pct: float,
+    max_validation_drawdown_pct: float,
+) -> list[str]:
+    """Return explicit reasons why a validation-selected candidate is not deployable."""
+    reasons = []
+    if int(train["profitable_folds"]) < min_profitable_folds:
+        reasons.append(
+            f"Only {train['profitable_folds']}/{train['fold_count']} training windows were profitable; "
+            f"at least {min_profitable_folds} are required."
+        )
+    if float(train["total_return_pct"]) <= 0:
+        reasons.append("Mean training-window return is not positive after costs.")
+    if int(validation["trades"]) < min_validation_trades:
+        reasons.append(
+            f"Validation has {validation['trades']} trades; at least {min_validation_trades} are required."
+        )
+    if float(validation["total_return_pct"]) <= min_validation_return_pct:
+        reasons.append(
+            f"Validation return {validation['total_return_pct']:.2f}% does not exceed "
+            f"the required {min_validation_return_pct:.2f}%."
+        )
+    if float(validation["sharpe_ratio"]) <= 0:
+        reasons.append("Validation Sharpe ratio is not positive.")
+    if float(validation["max_drawdown_pct"]) > max_validation_drawdown_pct:
+        reasons.append(
+            f"Validation drawdown {validation['max_drawdown_pct']:.2f}% exceeds "
+            f"the {max_validation_drawdown_pct:.2f}% limit."
+        )
+    return reasons
+
+
 def _benchmark_summary(
     windows: list[tuple[int, int, list[Bar], dict, MarketArrays]],
     validation: list[Bar],
-    test: list[Bar],
     cash: float,
     fee: float,
     slippage: float,
@@ -161,7 +196,6 @@ def _benchmark_summary(
             "profitable_folds": sum(item["total_return_pct"] > 0 for item in training_folds),
         },
         "validation": asdict(buy_and_hold(validation, cash, fee, slippage)),
-        "test": asdict(buy_and_hold(test, cash, fee, slippage)),
     }
 
 
@@ -179,6 +213,10 @@ def evolve(
     resume: bool = False,
     progress_callback: ProgressCallback | None = None,
     training_folds: int = 3,
+    min_validation_trades: int = 8,
+    min_profitable_folds: int = 2,
+    min_validation_return_pct: float = 0.0,
+    max_validation_drawdown_pct: float = 20.0,
 ) -> dict:
     if population_size < 10 or generations < 1:
         raise ValueError("population_size must be >=10 and generations >=1")
@@ -190,6 +228,14 @@ def evolve(
         raise ValueError("elite_fraction must be in (0, 1) and tournament_size must be positive")
     if training_folds < 2:
         raise ValueError("training_folds must be at least 2")
+    if min_validation_trades < 1:
+        raise ValueError("min_validation_trades must be positive")
+    if not 1 <= min_profitable_folds <= training_folds:
+        raise ValueError("min_profitable_folds must be between 1 and training_folds")
+    if not np.isfinite(min_validation_return_pct):
+        raise ValueError("min_validation_return_pct must be finite")
+    if not np.isfinite(max_validation_drawdown_pct) or max_validation_drawdown_pct <= 0:
+        raise ValueError("max_validation_drawdown_pct must be positive and finite")
 
     train_end = int(len(bars) * .70)
     validation_end = int(len(bars) * .85)
@@ -207,6 +253,10 @@ def evolve(
         "elite_fraction": elite_fraction, "tournament_size": tournament_size,
         "train_fraction": .70, "validation_fraction": .15, "test_fraction": .15,
         "training_folds": training_folds, "finalist_count": DEFAULT_FINALIST_COUNT,
+        "min_validation_trades": min_validation_trades,
+        "min_profitable_folds": min_profitable_folds,
+        "min_validation_return_pct": min_validation_return_pct,
+        "max_validation_drawdown_pct": max_validation_drawdown_pct,
     }
     data_hash = _fingerprint(bars)
     checkpoint = Path(checkpoint_path) if checkpoint_path is not None else None
@@ -245,8 +295,8 @@ def evolve(
     validation_features = _slice_features(all_features, train_end, validation_end)
     test_features = _slice_features(all_features, validation_end, len(bars))
     validation_market = MarketArrays.from_bars(validation)
-    test_market = MarketArrays.from_bars(test)
-    benchmarks = _benchmark_summary(training_windows, validation, test, initial_cash, fee, slippage)
+    # The final-period benchmark is withheld until a candidate passes validation gates.
+    benchmarks = _benchmark_summary(training_windows, validation, initial_cash, fee, slippage)
 
     final_ranked: list[tuple[float, Genome, dict]] | None = None
     for generation_index in range(completed_generations, generations):
@@ -366,9 +416,38 @@ def evolve(
 
     finalists.sort(key=lambda item: item["validation"]["fitness"], reverse=True)
     winner = finalists[0]
-    # The final chronological segment is diagnostic only and never ranks candidates.
-    winner["test"] = _evaluate(Genome.from_dict(winner["genome"]), test, test_features, test_market,
-                               initial_cash, fee, slippage)
+    rejection_reasons = _selection_rejection_reasons(
+        winner["train"],
+        winner["validation"],
+        min_validation_trades,
+        min_profitable_folds,
+        min_validation_return_pct,
+        max_validation_drawdown_pct,
+    )
+    accepted = not rejection_reasons
+    winner["selection"] = {
+        "accepted": accepted,
+        "rejection_reasons": rejection_reasons,
+        "criteria": {
+            "min_validation_trades": min_validation_trades,
+            "min_profitable_folds": min_profitable_folds,
+            "min_validation_return_pct": min_validation_return_pct,
+            "max_validation_drawdown_pct": max_validation_drawdown_pct,
+            "validation_sharpe_must_be_positive": True,
+            "mean_training_return_must_be_positive": True,
+        },
+    }
+    # Do not inspect the final period unless training and validation gates pass.
+    winner["test"] = None
+    if accepted:
+        winner["test"] = _evaluate(
+            Genome.from_dict(winner["genome"]), test, test_features,
+            MarketArrays.from_bars(test), initial_cash, fee, slippage,
+        )
+        benchmarks["test"] = asdict(buy_and_hold(test, initial_cash, fee, slippage))
+
+    _report_progress(progress_callback, phase="selection_decision",
+                     accepted=accepted, reasons=rejection_reasons)
 
     return {
         "config": config,
@@ -378,14 +457,16 @@ def evolve(
         "winner": winner,
         "finalists": finalists,
         "candidate_count": total_candidates,
+        "selection": winner["selection"],
         "benchmarks": benchmarks,
         "selection_protocol": (
             f"Evolution ranks candidates using {training_folds} disjoint chronological windows inside the first 70%; "
             f"the top {total_candidates} unique training candidates are ranked on the next 15%; "
-            "the final 15% is evaluated once and never ranks candidates."
+            "a candidate must pass explicit training/validation acceptance gates before the final 15% is evaluated."
         ),
         "warning": (
             "The final 15% has been exposed in earlier project reports and must be treated as a diagnostic holdout, "
-            "not a pristine untouched test, during further tuning. Reserve genuinely new future data for final confirmation."
+            "not a pristine untouched test, during further tuning. The final period is withheld when no candidate "
+            "passes the acceptance gates. Reserve genuinely new future data for final confirmation."
         ),
     }

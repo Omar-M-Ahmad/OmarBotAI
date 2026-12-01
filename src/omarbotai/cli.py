@@ -69,6 +69,13 @@ def _progress(event: dict) -> None:
         line = (f"  Validation: {event['completed']}/{event['total']} unique candidates"
                 f" | best validation fitness {event['best_validation_fitness']:.3f}")
         print("\r" + line.ljust(110), end="", flush=True)
+    elif phase == "selection_decision":
+        if event["accepted"]:
+            print("\nSelection gate: ACCEPTED — final diagnostic period will now be evaluated.", flush=True)
+        else:
+            print("\nSelection gate: REJECTED — final diagnostic period was not evaluated.", flush=True)
+            for reason in event["reasons"]:
+                print(f"  - {reason}", flush=True)
 
 
 def main() -> None:
@@ -83,6 +90,14 @@ def main() -> None:
     parser.add_argument("--generations", type=int, default=20)
     parser.add_argument("--training-folds", type=int, default=3,
                         help="Disjoint chronological windows used to score each genome during evolution")
+    parser.add_argument("--min-validation-trades", type=int, default=8,
+                        help="Minimum completed trades required in the validation segment")
+    parser.add_argument("--min-profitable-folds", type=int, default=2,
+                        help="Minimum profitable training windows required for candidate acceptance")
+    parser.add_argument("--min-validation-return", type=float, default=0.0,
+                        help="Minimum validation return percent; candidates must exceed this value")
+    parser.add_argument("--max-validation-drawdown", type=float, default=20.0,
+                        help="Maximum validation drawdown percent allowed for candidate acceptance")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--cash", type=float, default=1000.0)
     parser.add_argument("--fee", type=float, default=.001)
@@ -111,6 +126,10 @@ def main() -> None:
             bars, args.population, args.generations, args.seed, args.cash, args.fee, args.slippage,
             checkpoint_path=checkpoint_path, resume=args.resume, progress_callback=_progress,
             training_folds=args.training_folds,
+            min_validation_trades=args.min_validation_trades,
+            min_profitable_folds=args.min_profitable_folds,
+            min_validation_return_pct=args.min_validation_return,
+            max_validation_drawdown_pct=args.max_validation_drawdown,
         )
     except KeyboardInterrupt:
         print("\nInterrupted. The last completed generation remains in the checkpoint.", file=sys.stderr, flush=True)
@@ -121,6 +140,7 @@ def main() -> None:
     json_path, html_path = write_report(result, args.out)
     print("\nEvolution complete", flush=True)
     print(json.dumps({
+        "selection": result["selection"],
         "winner_validation": result["winner"]["validation"],
         "winner_final_test": result["winner"]["test"],
         "training_summary": {
@@ -130,9 +150,14 @@ def main() -> None:
             "worst_fold_return_pct": result["winner"]["train"]["worst_fold_return_pct"],
         },
         "benchmarks": {
+            "training_mean_buy_and_hold_return_pct": result["benchmarks"]["training"]["mean_return_pct"],
             "validation_buy_and_hold_return_pct": result["benchmarks"]["validation"]["total_return_pct"],
-            "test_buy_and_hold_return_pct": result["benchmarks"]["test"]["total_return_pct"],
+            "test_buy_and_hold_return_pct": (
+                result["benchmarks"]["test"]["total_return_pct"]
+                if "test" in result["benchmarks"] else None
+            ),
         },
+        "cli_module": __file__,
         "candidate_count": result["candidate_count"],
         "bars": result["bars"],
         "elapsed": _elapsed(time.monotonic() - started),

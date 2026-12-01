@@ -20,27 +20,41 @@ The downloader uses Binance's public **Spot** archive, requires no API key, and 
 
     omarbotai --data data/BTCUSDT_1h.csv --population 100 --generations 2
 
-Each genome is scored on three disjoint chronological windows inside the first 70% of the dataset. Increase or decrease this with `--training-folds` (each window must contain at least 50 candles). The CLI displays per-generation progress and validation-candidate progress.
+Each genome is scored on three disjoint chronological windows inside the first 70% of the dataset. Adjust this with \`--training-folds\` (each window must contain at least 50 candles). The CLI displays progress for each generation and validation candidate.
 
-Scale up only after reviewing all fold results:
+Scale up only after reviewing candidate acceptance and the report:
 
     omarbotai --data data/BTCUSDT_1h.csv --population 1000 --generations 20
 
-A generation checkpoint is atomically saved to reports/evolution_checkpoint.json. To resume with the exact same CSV, population, generations, seed, fees, slippage and training-fold setting:
+A generation checkpoint is atomically saved to reports/evolution_checkpoint.json. To resume with the exact same CSV, population, generations, seed, fees, slippage, training-fold and acceptance settings:
 
     omarbotai --data data/BTCUSDT_1h.csv --population 1000 --generations 20 --resume
 
-The checkpoint validates a SHA-256 fingerprint of all candles and the full experiment configuration. Resume is rejected if either differs. A checkpoint created by an older evolution version is intentionally incompatible; start a fresh run after upgrading. The `--no-checkpoint` option disables checkpoint creation; `--checkpoint PATH` chooses another checkpoint file.
+The checkpoint validates a SHA-256 fingerprint of all candles and the full experiment configuration. Resume is rejected if either differs. Checkpoints from earlier evolution versions are intentionally incompatible; start a fresh run after upgrading. The \`--no-checkpoint\` option disables checkpoint creation; \`--checkpoint PATH\` chooses another checkpoint file.
+
+## Candidate acceptance gates
+
+A candidate is not automatically called a usable strategy just because it ranks first. The default acceptance gates require:
+
+- At least 2 profitable training windows out of 3.
+- Positive mean return across training windows after fees and slippage.
+- At least 8 closed trades in validation.
+- Positive validation return and positive validation Sharpe ratio.
+- Validation maximum drawdown no greater than 20%.
+
+The gates are configurable with \`--min-profitable-folds\`, \`--min-validation-trades\`, \`--min-validation-return\`, and \`--max-validation-drawdown\`. They are conservative research filters, not proof of future profitability. A rejected candidate is reported as the best candidate found, not as a winning or deployable strategy.
+
+**The final chronological 15% is withheld unless a candidate passes every training and validation gate.** This prevents repeatedly inspecting the final segment when the current candidate pool is clearly weak.
 
 ## Evaluation integrity
 
 - The CSV must have at least 300 rows, finite OHLCV values, valid candle bounds, and strictly increasing timestamps when timestamps are supplied.
 - Features use only the current completed candle and prior candles. UTC time features are derived from candle timestamps.
 - Data is split chronologically into **70% training, 15% validation, and 15% final diagnostic test**.
-- The 70% training segment is divided into non-overlapping chronological windows. Every genome is tested independently in each window from a fresh cash balance; its robust fitness rewards a strong median result and penalizes unstable or losing windows.
-- Validation evaluates only the top 25 distinct training candidates (or fewer when fewer unique genomes exist) and chooses one champion. The final 15% is evaluated once after selection and never ranks candidates.
-- **The final 15% in the current BTC dataset has already appeared in earlier reports. It is therefore a diagnostic holdout, not a pristine untouched test for continued tuning.** Reserve genuinely new future data for a final confirmation.
-- A buy-and-hold BTC benchmark is included for training windows, validation and final test. It includes entry/exit fees and slippage.
+- The 70% training segment is divided into non-overlapping chronological windows. Every genome is tested independently in each window from a fresh cash balance; robust fitness rewards a strong median result and penalizes instability and losing windows.
+- Validation evaluates only the top 25 distinct training candidates and selects the best candidate, but the acceptance gates can reject it.
+- **The final 15% in the current BTC dataset has appeared in previous reports. It is therefore a diagnostic period, not a pristine unseen test.** Reserve genuinely new future data for final confirmation.
+- A buy-and-hold BTC benchmark is included for training windows and validation. The final-period benchmark is calculated only when a candidate passes the acceptance gates.
 - Entry conditions are evaluated at a candle close and filled at the next candle open with slippage and entry fees.
 - Stop-loss and take-profit are checked against OHLC. If both levels trade within one candle that opens between them, stop-loss is assumed first. An opening gap through a stop fills at the worse open; a gap above target is handled at the target price.
 - Signal and max-hold exits execute at the next open. Any position still open at a segment end is liquidated at the final close.
@@ -54,4 +68,4 @@ Each completed run overwrites:
 - reports/evolution_results.json
 - reports/evolution_report.html
 
-The report includes the dataset fingerprint, chronological training windows, per-window strategy and buy-and-hold metrics, distinct validation-candidate count, generation history, validation and final-test results.
+The report includes the dataset fingerprint, chronological training windows, per-window strategy and buy-and-hold metrics, candidate acceptance decision, rejection reasons, distinct validation-candidate count, and generation history.

@@ -12,7 +12,11 @@
     "validation_fraction": 0.15,
     "test_fraction": 0.15,
     "training_folds": 3,
-    "finalist_count": 25
+    "finalist_count": 25,
+    "min_validation_trades": 8,
+    "min_profitable_folds": 2,
+    "min_validation_return_pct": 0.0,
+    "max_validation_drawdown_pct": 20.0
   },
   "data": {
     "sha256": "06981e5e3c69cc2f4b01ee69ffac01c33d594ad9170d73fabe24ce765442b61a",
@@ -36,7 +40,7 @@
       "profitable_folds": 0,
       "unique_genomes": 100,
       "species_count": 100,
-      "elapsed_seconds": 14.353543200006243
+      "elapsed_seconds": 26.754037000006065
     },
     {
       "generation": 2,
@@ -48,7 +52,7 @@
       "profitable_folds": 2,
       "unique_genomes": 95,
       "species_count": 93,
-      "elapsed_seconds": 4.845033299992792
+      "elapsed_seconds": 5.286383499973454
     }
   ],
   "winner": {
@@ -333,19 +337,25 @@
       "exposure_pct": 0.09128251939753537,
       "fitness": -10.24915287235603
     },
-    "test": {
-      "initial_cash": 1000.0,
-      "final_equity": 985.6851032948942,
-      "total_return_pct": -1.4314896705105773,
-      "max_drawdown_pct": 1.6169640113554125,
-      "sharpe_ratio": -1.3938494016499337,
-      "trades": 4,
-      "wins": 1,
-      "win_rate_pct": 25.0,
-      "fees_paid": 7.912694794495937,
-      "exposure_pct": 0.076057195010648,
-      "fitness": -12.402089889140251
-    }
+    "selection": {
+      "accepted": false,
+      "rejection_reasons": [
+        "Only 0/3 training windows were profitable; at least 2 are required.",
+        "Mean training-window return is not positive after costs.",
+        "Validation has 6 trades; at least 8 are required.",
+        "Validation return -1.38% does not exceed the required 0.00%.",
+        "Validation Sharpe ratio is not positive."
+      ],
+      "criteria": {
+        "min_validation_trades": 8,
+        "min_profitable_folds": 2,
+        "min_validation_return_pct": 0.0,
+        "max_validation_drawdown_pct": 20.0,
+        "validation_sharpe_must_be_positive": true,
+        "mean_training_return_must_be_positive": true
+      }
+    },
+    "test": null
   },
   "finalists": [
     {
@@ -630,19 +640,25 @@
         "exposure_pct": 0.09128251939753537,
         "fitness": -10.24915287235603
       },
-      "test": {
-        "initial_cash": 1000.0,
-        "final_equity": 985.6851032948942,
-        "total_return_pct": -1.4314896705105773,
-        "max_drawdown_pct": 1.6169640113554125,
-        "sharpe_ratio": -1.3938494016499337,
-        "trades": 4,
-        "wins": 1,
-        "win_rate_pct": 25.0,
-        "fees_paid": 7.912694794495937,
-        "exposure_pct": 0.076057195010648,
-        "fitness": -12.402089889140251
-      }
+      "selection": {
+        "accepted": false,
+        "rejection_reasons": [
+          "Only 0/3 training windows were profitable; at least 2 are required.",
+          "Mean training-window return is not positive after costs.",
+          "Validation has 6 trades; at least 8 are required.",
+          "Validation return -1.38% does not exceed the required 0.00%.",
+          "Validation Sharpe ratio is not positive."
+        ],
+        "criteria": {
+          "min_validation_trades": 8,
+          "min_profitable_folds": 2,
+          "min_validation_return_pct": 0.0,
+          "max_validation_drawdown_pct": 20.0,
+          "validation_sharpe_must_be_positive": true,
+          "mean_training_return_must_be_positive": true
+        }
+      },
+      "test": null
     },
     {
       "genome": {
@@ -11071,6 +11087,24 @@
     }
   ],
   "candidate_count": 25,
+  "selection": {
+    "accepted": false,
+    "rejection_reasons": [
+      "Only 0/3 training windows were profitable; at least 2 are required.",
+      "Mean training-window return is not positive after costs.",
+      "Validation has 6 trades; at least 8 are required.",
+      "Validation return -1.38% does not exceed the required 0.00%.",
+      "Validation Sharpe ratio is not positive."
+    ],
+    "criteria": {
+      "min_validation_trades": 8,
+      "min_profitable_folds": 2,
+      "min_validation_return_pct": 0.0,
+      "max_validation_drawdown_pct": 20.0,
+      "validation_sharpe_must_be_positive": true,
+      "mean_training_return_must_be_positive": true
+    }
+  },
   "benchmarks": {
     "method": "Buy and hold BTC from the first candle open to the final candle close, including fees and slippage.",
     "training": {
@@ -11139,21 +11173,8 @@
       "fees_paid": 1.634589031891572,
       "exposure_pct": 100.0,
       "fitness": 0.0
-    },
-    "test": {
-      "initial_cash": 1000.0,
-      "final_equity": 893.3161841561151,
-      "total_return_pct": -10.668381584388486,
-      "max_drawdown_pct": 35.993137307201856,
-      "sharpe_ratio": -0.1540076290901849,
-      "trades": 1,
-      "wins": 0,
-      "win_rate_pct": 0.0,
-      "fees_paid": 1.8942103945506659,
-      "exposure_pct": 100.0,
-      "fitness": 0.0
     }
   },
-  "selection_protocol": "Evolution ranks candidates using 3 disjoint chronological windows inside the first 70%; the top 25 unique training candidates are ranked on the next 15%; the final 15% is evaluated once and never ranks candidates.",
-  "warning": "The final 15% has been exposed in earlier project reports and must be treated as a diagnostic holdout, not a pristine untouched test, during further tuning. Reserve genuinely new future data for final confirmation."
+  "selection_protocol": "Evolution ranks candidates using 3 disjoint chronological windows inside the first 70%; the top 25 unique training candidates are ranked on the next 15%; a candidate must pass explicit training/validation acceptance gates before the final 15% is evaluated.",
+  "warning": "The final 15% has been exposed in earlier project reports and must be treated as a diagnostic holdout, not a pristine untouched test, during further tuning. The final period is withheld when no candidate passes the acceptance gates. Reserve genuinely new future data for final confirmation."
 }
