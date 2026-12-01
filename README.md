@@ -112,6 +112,7 @@ Important controls:
 
 - The source candidate must have passed its original training and validation gates. Rejected candidates cannot be presented as transferable.
 - The target dataset must have at least 300 candles and a different full-data fingerprint from the source.
+- The report flags whether source and target calendar periods overlap. A cross-timeframe run on the same dates is a useful transfer diagnostic, but it is not an independent future-period test.
 - The genome is not retrained, mutated, re-ranked or tuned on target data. Every target is a one-pass out-of-domain diagnostic.
 - Use explicit labels to identify both symbol and timeframe (for example, `ETHUSDT_1h`). Labels are descriptive; the CSV remains the actual data source.
 - A positive result on one target is not proof of generalization to all markets, future periods, or live execution. Do not tune against a target and continue calling that same target unseen.
