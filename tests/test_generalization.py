@@ -27,7 +27,11 @@ def _source(bars):
     genome = Genome.random(random.Random(9), 9)
     return {
         "config": {"initial_cash": 1000.0, "fee_rate": .001, "slippage": .0005},
-        "data": {"sha256": _fingerprint(bars)},
+        "data": {
+            "sha256": _fingerprint(bars),
+            "first_timestamp": bars[0].timestamp,
+            "last_timestamp": bars[-1].timestamp,
+        },
         "selection": {"accepted": True, "rejection_reasons": []},
         "winner": {"genome": genome.to_dict()},
     }
@@ -41,6 +45,7 @@ def test_transfer_evaluates_frozen_genome_against_target_benchmark():
     assert result["label"] == "ETHUSDT_1h"
     assert result["data"]["bars"] == 320
     assert result["data"]["sha256"] == _fingerprint(target_bars)
+    assert result["calendar_period_overlap_with_source"] is False
     assert result["execution"]["fee_rate"] == .001
     assert "total_return_pct" in result["strategy"]
     assert "total_return_pct" in result["buy_and_hold"]
@@ -48,6 +53,13 @@ def test_transfer_evaluates_frozen_genome_against_target_benchmark():
         result["strategy"]["total_return_pct"] - result["buy_and_hold"]["total_return_pct"]
     )
     assert isinstance(result["outperformed_buy_and_hold"], bool)
+
+
+def test_transfer_flags_overlapping_calendar_periods():
+    source_bars = _bars()
+    target_bars = _bars(scale=1.8, offset_hours=100)
+    result = evaluate_transfer(_source(source_bars), target_bars, "BTCUSDT_4h")
+    assert result["calendar_period_overlap_with_source"] is True
 
 
 def test_transfer_refuses_source_dataset_reuse():
