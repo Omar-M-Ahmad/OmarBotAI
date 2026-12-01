@@ -31,6 +31,28 @@ def _fingerprint(bars: list[Bar]) -> str:
     return digest.hexdigest()
 
 
+def _memory_scope(data_hash: str, fee: float, slippage: float, training_folds: int) -> dict:
+    """Identify the market data and evaluation assumptions a memory can safely learn from."""
+    return {
+        "data_sha256": data_hash,
+        "fee_rate": float(fee),
+        "slippage": float(slippage),
+        "training_folds": int(training_folds),
+        "memory_algorithm_version": 1,
+    }
+
+
+def _scoped_memory_path(base_path: Path, scope: dict) -> tuple[Path, str]:
+    """Give each dataset/evaluation scope an independent persistent memory file."""
+    canonical = json.dumps(scope, sort_keys=True, separators=(",", ":"))
+    scope_id = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
+    if base_path.suffix:
+        path = base_path.with_name(f"{base_path.stem}.{scope_id}{base_path.suffix}")
+    else:
+        path = base_path.with_name(f"{base_path.name}.{scope_id}")
+    return path, scope_id
+
+
 def _nested_tuple(value):
     return tuple(_nested_tuple(item) for item in value) if isinstance(value, list) else value
 
@@ -375,7 +397,12 @@ def evolve(
     rng = random.Random(seed)
     history: list[dict] = []
     behavior_memory: dict = {}
-    memory_file = Path(behavior_memory_path) if behavior_memory_path is not None else None
+    memory_base_path = Path(behavior_memory_path) if behavior_memory_path is not None else None
+    memory_scope = _memory_scope(data_hash, fee, slippage, training_folds)
+    if memory_base_path is not None:
+        memory_file, memory_scope_id = _scoped_memory_path(memory_base_path, memory_scope)
+    else:
+        memory_file, memory_scope_id = None, None
     next_id = population_size
     completed_generations = 0
 
@@ -404,8 +431,12 @@ def evolve(
     else:
         if memory_file is not None and memory_file.exists():
             saved_memory = json.loads(memory_file.read_text(encoding="utf-8"))
-            if saved_memory.get("memory_version") != 1 or not isinstance(saved_memory.get("entries"), dict):
-                raise ValueError("Behaviour memory file has an unsupported or invalid format")
+            if (
+                saved_memory.get("memory_version") != 2
+                or saved_memory.get("scope") != memory_scope
+                or not isinstance(saved_memory.get("entries"), dict)
+            ):
+                raise ValueError("Behaviour memory file has an unsupported format or mismatched scope")
             behavior_memory = dict(saved_memory["entries"])
         population = [Genome.random(rng, index) for index in range(population_size)]
 
@@ -502,7 +533,9 @@ def evolve(
         completed_generations = generation_number
         if memory_file is not None:
             _write_checkpoint(memory_file, {
-                "memory_version": 1,
+                "memory_version": 2,
+                "scope": memory_scope,
+                "scope_id": memory_scope_id,
                 "entries": behavior_memory,
             })
         if checkpoint is not None:
@@ -598,6 +631,9 @@ def evolve(
         "candidate_count": total_candidates,
         "behavior_memory": {
             "path": str(memory_file) if memory_file is not None else None,
+            "base_path": str(memory_base_path) if memory_base_path is not None else None,
+            "scope": memory_scope,
+            "scope_id": memory_scope_id,
             "unique_behaviors_seen": len(behavior_memory),
             "total_observations": sum(int(item.get("samples", 0)) for item in behavior_memory.values()),
             "profitable_observations": sum(int(item.get("profitable_samples", 0)) for item in behavior_memory.values()),
