@@ -96,3 +96,24 @@ The report includes the dataset fingerprint, chronological training windows, per
 - The `--memory` argument now specifies a **base path**. For example, `--memory reports/behavior_memory.json` creates files such as `reports/behavior_memory.<scope-id>.json`. Multiple datasets can safely share the same base path without overwriting one another.
 - The on-disk memory envelope is version 2 and validates its scope before loading. Older unscoped version-1 memory files are not imported automatically because their market provenance is unknown; they remain untouched. Checkpoint-embedded memory remains authoritative when resuming an experiment.
 - This isolation improves experimental integrity; it does not increase predictive skill or establish that a behaviour will remain profitable.
+
+
+## Stage 10 — Cross-market and cross-timeframe transfer evaluation
+
+Evolution on one market does not establish that a genome generalizes. Stage 10 adds a separate transfer evaluator that loads a source `evolution_results.json`, requires its candidate to have passed the source acceptance gates, freezes that genome, and evaluates it unchanged on one or more independent OHLCV datasets.
+
+Example (after a source experiment has been accepted):
+
+    omarbotai generalize --source reports/evolution_results.json --target ETHUSDT_1h=data/ETHUSDT_1h.csv --target BTCUSDT_4h=data/BTCUSDT_4h.csv
+
+The command writes `reports/generalization/generalization_results.json` and `reports/generalization/generalization_report.html`. It compares the frozen strategy with buy-and-hold on each target, including fees and slippage, and records each target's SHA-256 fingerprint, candle count, period, return, drawdown, Sharpe ratio, trade count and excess return.
+
+Important controls:
+
+- The source candidate must have passed its original training and validation gates. Rejected candidates cannot be presented as transferable.
+- The target dataset must have at least 300 candles and a different full-data fingerprint from the source.
+- The genome is not retrained, mutated, re-ranked or tuned on target data. Every target is a one-pass out-of-domain diagnostic.
+- Use explicit labels to identify both symbol and timeframe (for example, `ETHUSDT_1h`). Labels are descriptive; the CSV remains the actual data source.
+- A positive result on one target is not proof of generalization to all markets, future periods, or live execution. Do not tune against a target and continue calling that same target unseen.
+
+This command evaluates transfer of an already selected genome; it does not yet evolve a single genome jointly across multiple markets. Multi-market co-evolution should only be considered after transfer results establish a repeatable baseline.
