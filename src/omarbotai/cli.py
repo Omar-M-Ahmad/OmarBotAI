@@ -84,6 +84,10 @@ def main() -> None:
         from .data_downloader import main as download_main
         download_main(sys.argv[2:])
         return
+    if len(sys.argv) > 1 and sys.argv[1] == "generalize":
+        from .generalization import main as generalize_main
+        generalize_main(sys.argv[2:])
+        return
 
     parser = argparse.ArgumentParser(prog="omarbotai", description="Evolve original spot-trading logic from raw OHLCV data")
     parser.add_argument("--data", help="CSV with timestamp (optional), open, high, low, close, volume")
