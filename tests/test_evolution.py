@@ -113,3 +113,51 @@ def test_rejected_candidate_does_not_evaluate_final_diagnostic_period(tmp_path):
     decision = [event for event in events if event["phase"] == "selection_decision"]
     assert len(decision) == 1
     assert decision[0]["accepted"] is False
+
+
+def test_selection_checks_all_finalists_before_rejecting(tmp_path):
+    from omarbotai.evolution import _select_validation_candidate
+
+    def candidate(validation_fitness, train_return, profitable_folds, validation_return,
+                  validation_sharpe, validation_trades, drawdown):
+        return {
+            "train": {"profitable_folds": profitable_folds, "fold_count": 3,
+                      "total_return_pct": train_return},
+            "validation": {"fitness": validation_fitness, "total_return_pct": validation_return,
+                           "sharpe_ratio": validation_sharpe, "trades": validation_trades,
+                           "max_drawdown_pct": drawdown},
+        }
+
+    # The highest-fitness candidate fails gates, but the second candidate passes.
+    finalists = [
+        candidate(12.0, 4.0, 3, -1.0, -0.5, 12, 8.0),
+        candidate(8.0, 3.0, 2, 2.0, 1.1, 10, 12.0),
+        candidate(4.0, 1.0, 1, 3.0, 1.4, 14, 10.0),
+    ]
+    winner, accepted = _select_validation_candidate(
+        finalists, min_validation_trades=8, min_profitable_folds=2,
+        min_validation_return_pct=0.0, max_validation_drawdown_pct=20.0,
+    )
+
+    assert accepted is True
+    assert winner is finalists[1]
+    assert finalists[0]["selection"]["accepted"] is False
+    assert finalists[1]["selection"]["accepted"] is True
+    assert finalists[2]["selection"]["accepted"] is False
+
+
+def test_selection_rejects_only_when_every_finalist_fails():
+    from omarbotai.evolution import _select_validation_candidate
+
+    finalists = [{
+        "train": {"profitable_folds": 0, "fold_count": 3, "total_return_pct": -1.0},
+        "validation": {"fitness": 2.0, "total_return_pct": 1.0, "sharpe_ratio": 1.0,
+                       "trades": 10, "max_drawdown_pct": 5.0},
+    }]
+    winner, accepted = _select_validation_candidate(
+        finalists, min_validation_trades=8, min_profitable_folds=2,
+        min_validation_return_pct=0.0, max_validation_drawdown_pct=20.0,
+    )
+    assert accepted is False
+    assert winner["selection"]["accepted"] is False
+    assert "training windows" in " ".join(winner["selection"]["rejection_reasons"])

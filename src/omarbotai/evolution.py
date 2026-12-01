@@ -173,6 +173,35 @@ def _selection_rejection_reasons(
     return reasons
 
 
+def _select_validation_candidate(
+    finalists: list[dict],
+    min_validation_trades: int,
+    min_profitable_folds: int,
+    min_validation_return_pct: float,
+    max_validation_drawdown_pct: float,
+) -> tuple[dict, bool]:
+    """Choose the highest-ranked candidate that passes every acceptance gate.
+
+    Validation fitness determines ranking, but eligibility is checked for every
+    finalist. A high-ranked candidate that fails a gate must not hide a lower-
+    ranked candidate that satisfies all gates.
+    """
+    if not finalists:
+        raise ValueError("At least one validation finalist is required")
+
+    for candidate in finalists:
+        reasons = _selection_rejection_reasons(
+            candidate["train"], candidate["validation"], min_validation_trades,
+            min_profitable_folds, min_validation_return_pct, max_validation_drawdown_pct,
+        )
+        candidate["selection"] = {"accepted": not reasons, "rejection_reasons": reasons}
+
+    for candidate in finalists:  # finalists are already sorted by validation fitness
+        if candidate["selection"]["accepted"]:
+            return candidate, True
+    return finalists[0], False
+
+
 def _benchmark_summary(
     windows: list[tuple[int, int, list[Bar], dict, MarketArrays]],
     validation: list[Bar],
@@ -415,27 +444,18 @@ def evolve(
                              item["validation"]["fitness"] for item in finalists))
 
     finalists.sort(key=lambda item: item["validation"]["fitness"], reverse=True)
-    winner = finalists[0]
-    rejection_reasons = _selection_rejection_reasons(
-        winner["train"],
-        winner["validation"],
-        min_validation_trades,
-        min_profitable_folds,
-        min_validation_return_pct,
-        max_validation_drawdown_pct,
+    winner, accepted = _select_validation_candidate(
+        finalists, min_validation_trades, min_profitable_folds,
+        min_validation_return_pct, max_validation_drawdown_pct,
     )
-    accepted = not rejection_reasons
-    winner["selection"] = {
-        "accepted": accepted,
-        "rejection_reasons": rejection_reasons,
-        "criteria": {
-            "min_validation_trades": min_validation_trades,
-            "min_profitable_folds": min_profitable_folds,
-            "min_validation_return_pct": min_validation_return_pct,
-            "max_validation_drawdown_pct": max_validation_drawdown_pct,
-            "validation_sharpe_must_be_positive": True,
-            "mean_training_return_must_be_positive": True,
-        },
+    rejection_reasons = winner["selection"]["rejection_reasons"]
+    winner["selection"]["criteria"] = {
+        "min_validation_trades": min_validation_trades,
+        "min_profitable_folds": min_profitable_folds,
+        "min_validation_return_pct": min_validation_return_pct,
+        "max_validation_drawdown_pct": max_validation_drawdown_pct,
+        "validation_sharpe_must_be_positive": True,
+        "mean_training_return_must_be_positive": True,
     }
     # Do not inspect the final period unless training and validation gates pass.
     winner["test"] = None

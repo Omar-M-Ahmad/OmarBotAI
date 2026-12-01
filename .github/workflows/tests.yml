@@ -18,4 +18,11 @@ jobs:
       - run: python -m compileall -q src tests
       - run: python -m pytest -q
       - name: Run BTC Spot historical integration smoke test
-        run: omarbotai --data data/BTCUSDT_1h.csv --population 10 --generations 1 --no-checkpoint --out /tmp/omarbotai-ci-report
+        run: omarbotai --data data/BTCUSDT_1h.csv --population 100 --generations 2 --no-checkpoint --out /tmp/omarbotai-ci-report
+      - name: Upload historical experiment reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: omarbotai-historical-smoke-report
+          path: /tmp/omarbotai-ci-report/
+          if-no-files-found: error
+          retention-days: 14

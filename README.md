@@ -62,7 +62,7 @@ The gates are configurable with \`--min-profitable-folds\`, \`--min-validation-t
 - Features use only the current completed candle and prior candles. UTC time features are derived from candle timestamps.
 - Data is split chronologically into **70% training, 15% validation, and 15% final diagnostic test**.
 - The 70% training segment is divided into non-overlapping chronological windows. Every genome is tested independently in each window from a fresh cash balance; robust fitness rewards a strong median result and penalizes instability and losing windows.
-- Validation evaluates only the top 25 distinct training candidates and selects the best candidate, but the acceptance gates can reject it.
+- Validation evaluates only the top 25 distinct training candidates. Every finalist is checked against all acceptance gates; the highest validation-ranked candidate that passes is selected. If none pass, the run is rejected.
 - **The final 15% in the current BTC dataset has appeared in previous reports. It is therefore a diagnostic period, not a pristine unseen test.** Reserve genuinely new future data for final confirmation.
 - A buy-and-hold BTC benchmark is included for training windows and validation. The final-period benchmark is calculated only when a candidate passes the acceptance gates.
 - Entry conditions are evaluated at a candle close and filled at the next candle open with slippage and entry fees.
