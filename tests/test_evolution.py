@@ -216,14 +216,61 @@ def test_behavior_memory_persists_between_fresh_experiments(tmp_path):
         bars, population_size=10, generations=1, seed=31,
         checkpoint_path=None, behavior_memory_path=memory_path,
     )
-    saved_first = json.loads(memory_path.read_text(encoding="utf-8"))
+    first_memory_path = __import__("pathlib").Path(first["behavior_memory"]["path"])
+    saved_first = json.loads(first_memory_path.read_text(encoding="utf-8"))
     first_observations = first["behavior_memory"]["total_observations"]
-    assert saved_first["memory_version"] == 1
+    assert saved_first["memory_version"] == 2
+    assert saved_first["scope"] == first["behavior_memory"]["scope"]
     assert first_observations == 10
+    assert first["behavior_memory"]["base_path"] == str(memory_path)
 
     second = evolve(
         bars, population_size=10, generations=1, seed=31,
         checkpoint_path=None, behavior_memory_path=memory_path,
     )
     assert second["behavior_memory"]["total_observations"] > first_observations
-    assert second["behavior_memory"]["path"] == str(memory_path)
+    assert second["behavior_memory"]["path"] == str(first_memory_path)
+
+
+def test_behavior_memory_isolated_between_datasets_and_cost_models(tmp_path):
+    import json
+    from pathlib import Path
+
+    memory_base = tmp_path / "shared_memory.json"
+    original_bars = _bars(600)
+    scaled_bars = [
+        Bar(bar.timestamp, bar.open * 2, bar.high * 2, bar.low * 2,
+            bar.close * 2, bar.volume)
+        for bar in original_bars
+    ]
+
+    original = evolve(
+        original_bars, population_size=10, generations=1, seed=51,
+        checkpoint_path=None, behavior_memory_path=memory_base,
+    )
+    other_market = evolve(
+        scaled_bars, population_size=10, generations=1, seed=51,
+        checkpoint_path=None, behavior_memory_path=memory_base,
+    )
+    different_costs = evolve(
+        original_bars, population_size=10, generations=1, seed=51,
+        fee=.002, checkpoint_path=None, behavior_memory_path=memory_base,
+    )
+
+    original_path = Path(original["behavior_memory"]["path"])
+    other_path = Path(other_market["behavior_memory"]["path"])
+    costs_path = Path(different_costs["behavior_memory"]["path"])
+    assert len({original_path, other_path, costs_path}) == 3
+
+    original_store = json.loads(original_path.read_text(encoding="utf-8"))
+    other_store = json.loads(other_path.read_text(encoding="utf-8"))
+    costs_store = json.loads(costs_path.read_text(encoding="utf-8"))
+    assert original_store["scope"]["data_sha256"] == original["data"]["sha256"]
+    assert other_store["scope"]["data_sha256"] == other_market["data"]["sha256"]
+    assert costs_store["scope"]["fee_rate"] == .002
+    assert original_store["entries"] == original["behavior_memory"]["entries"]
+    assert other_store["entries"] == other_market["behavior_memory"]["entries"]
+    assert costs_store["entries"] == different_costs["behavior_memory"]["entries"]
+    assert original_store["entries"] != {}
+    assert other_store["entries"] != {}
+    assert costs_store["entries"] != {}
