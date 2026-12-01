@@ -5,6 +5,7 @@ import hashlib
 import html
 import json
 from dataclasses import asdict
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .backtest import MarketArrays, buy_and_hold, run_backtest
