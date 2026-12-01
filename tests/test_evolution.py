@@ -1,0 +1,79 @@
+from datetime import datetime, timedelta, timezone
+
+from omarbotai.evolution import evolve
+from omarbotai.market import Bar
+
+
+def _bars(count=400):
+    output = []
+    price = 100.0
+    start = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    for index in range(count):
+        change = .001 if index % 3 else -.0007
+        close = price * (1 + change)
+        stamp = (start + timedelta(hours=index)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        output.append(Bar(stamp, price, max(price, close) * 1.001,
+                          min(price, close) * .999, close, 100 + index % 20))
+        price = close
+    return output
+
+
+def test_evolution_uses_three_chronological_segments_and_checkpoint(tmp_path):
+    checkpoint = tmp_path / "checkpoint.json"
+    events = []
+    result = evolve(_bars(), population_size=10, generations=2, seed=7,
+                    checkpoint_path=checkpoint, progress_callback=events.append)
+    assert result["bars"] == {"total": 400, "train": 280, "validation": 60, "test": 60}
+    assert "train" in result["winner"] and "validation" in result["winner"] and "test" in result["winner"]
+    assert checkpoint.exists()
+    assert any(event["phase"] == "evaluating" for event in events)
+    assert any(event["phase"] == "generation_complete" for event in events)
+
+    resumed = evolve(_bars(), population_size=10, generations=2, seed=7,
+                     checkpoint_path=checkpoint, resume=True)
+    assert resumed["winner"]["genome"] == result["winner"]["genome"]
+    assert resumed["winner"]["test"] == result["winner"]["test"]
+
+
+def test_resume_rejects_changed_dataset(tmp_path):
+    checkpoint = tmp_path / "checkpoint.json"
+    bars = _bars()
+    evolve(bars, population_size=10, generations=1, seed=8, checkpoint_path=checkpoint)
+    bars[0] = Bar(bars[0].timestamp, 101, 102, 100, 101, bars[0].volume)
+    try:
+        evolve(bars, population_size=10, generations=1, seed=8,
+               checkpoint_path=checkpoint, resume=True)
+    except ValueError as exc:
+        assert "fingerprint" in str(exc)
+    else:
+        raise AssertionError("A checkpoint must not resume against different candle data")
+
+
+def test_interrupted_run_resumes_deterministically(tmp_path):
+    checkpoint = tmp_path / "resume.json"
+    bars = _bars()
+    baseline = evolve(bars, population_size=10, generations=2, seed=123, checkpoint_path=None)
+
+    class StopAfterFirstGeneration(Exception):
+        pass
+
+    def interrupt_after_checkpoint(event):
+        if event["phase"] == "generation_complete" and event["generation"] == 1:
+            raise StopAfterFirstGeneration
+
+    try:
+        evolve(bars, population_size=10, generations=2, seed=123,
+               checkpoint_path=checkpoint, progress_callback=interrupt_after_checkpoint)
+    except StopAfterFirstGeneration:
+        pass
+    else:
+        raise AssertionError("The test must interrupt after the first durable checkpoint")
+
+    resumed = evolve(bars, population_size=10, generations=2, seed=123,
+                     checkpoint_path=checkpoint, resume=True)
+    assert resumed["winner"]["genome"] == baseline["winner"]["genome"]
+    assert resumed["winner"]["test"] == baseline["winner"]["test"]
+    for resumed_generation, baseline_generation in zip(resumed["history"], baseline["history"]):
+        assert {key: value for key, value in resumed_generation.items() if key != "elapsed_seconds"} == {
+            key: value for key, value in baseline_generation.items() if key != "elapsed_seconds"
+        }

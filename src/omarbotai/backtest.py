@@ -1,56 +1,194 @@
-"""Conservative long-only spot backtester."""
+"""Vectorized, causal long-only spot backtester with conservative intrabar fills."""
 from __future__ import annotations
+
 from dataclasses import dataclass
 from math import sqrt
-from .market import Bar
+
+import numpy as np
+
 from .genetics import Genome
+from .market import Bar, features_to_arrays
+
+
+@dataclass(frozen=True)
+class MarketArrays:
+    open: np.ndarray
+    high: np.ndarray
+    low: np.ndarray
+    close: np.ndarray
+
+    @classmethod
+    def from_bars(cls, bars: list[Bar]) -> "MarketArrays":
+        return cls(
+            np.fromiter((bar.open for bar in bars), dtype=np.float64, count=len(bars)),
+            np.fromiter((bar.high for bar in bars), dtype=np.float64, count=len(bars)),
+            np.fromiter((bar.low for bar in bars), dtype=np.float64, count=len(bars)),
+            np.fromiter((bar.close for bar in bars), dtype=np.float64, count=len(bars)),
+        )
+
+
 @dataclass
 class Result:
-    initial_cash:float
-    final_equity:float
-    total_return_pct:float
-    max_drawdown_pct:float
-    sharpe_ratio:float
-    trades:int
-    wins:int
-    win_rate_pct:float
-    fees_paid:float
-    exposure_pct:float
-    fitness:float=0.0
+    initial_cash: float
+    final_equity: float
+    total_return_pct: float
+    max_drawdown_pct: float
+    sharpe_ratio: float
+    trades: int
+    wins: int
+    win_rate_pct: float
+    fees_paid: float
+    exposure_pct: float
+    fitness: float = 0.0
 
-def run_backtest(bars:list[Bar],features:list[dict[str,float]],genome:Genome,initial_cash:float=1000.0,fee_rate:float=.001,slippage:float=.0005)->Result:
-    cash,qty,entry_price,entry_i=initial_cash,0.0,0.0,-1
-    stop,target,fees,wins,trades=0.0,0.0,0.0,0,0
-    curve=[]; invested=0
-    for i,bar in enumerate(bars):
-        if qty:
-            invested+=1; exit_price=None
-            if bar.low<=stop: exit_price=stop*(1-slippage)
-            elif bar.high>=target: exit_price=target*(1-slippage)
-            elif bool(genome.exit.evaluate(features[i])) or i-entry_i>=genome.max_hold: exit_price=bar.close*(1-slippage)
-            if exit_price is not None:
-                proceeds=qty*exit_price; fee=proceeds*fee_rate; cash+=proceeds-fee; fees+=fee
-                wins+=int(proceeds-fee-qty*entry_price>0); trades+=1; qty,entry_price,entry_i=0.0,0.0,-1
-        elif i>0 and cash>0 and bool(genome.entry.evaluate(features[i])):
-            px=bar.close*(1+slippage); budget=min(cash,cash*genome.risk_fraction/max(genome.stop_loss,.003))
-            spend=min(cash,max(0.0,budget)); fee=spend*fee_rate; qty=max(0.0,(spend-fee)/px)
-            cash-=spend; fees+=fee; entry_price,entry_i=px,i; stop,target=px*(1-genome.stop_loss),px*(1+genome.take_profit)
-        curve.append(cash+qty*bar.close)
-    if qty:
-        proceeds=qty*bars[-1].close*(1-slippage); fee=proceeds*fee_rate; cash+=proceeds-fee; fees+=fee
-        wins+=int(proceeds-fee-qty*entry_price>0); trades+=1; curve[-1]=cash
-    peak=initial_cash; dd=0.0
-    for eq in curve:
-        peak=max(peak,eq)
-        if peak: dd=max(dd,(peak-eq)/peak)
-    rets=[y/x-1 if x else 0.0 for x,y in zip(curve,curve[1:])]
-    if len(rets)>1:
-        mean=sum(rets)/len(rets); var=sum((x-mean)**2 for x in rets)/(len(rets)-1)
-        sharpe=mean/sqrt(var)*sqrt(365*24) if var>1e-16 else 0.0
-    else: sharpe=0.0
-    final=curve[-1] if curve else initial_cash
-    return Result(initial_cash,final,(final/initial_cash-1)*100,dd*100,sharpe,trades,wins,wins/trades*100 if trades else 0.0,fees,invested/max(1,len(bars))*100)
 
-def score(r:Result)->float:
-    if r.trades<3: return -100.0+r.trades
-    return r.total_return_pct-1.35*r.max_drawdown_pct+min(max(r.sharpe_ratio,-2),4)*2.0-max(0,8-r.trades)*1.5
+def _as_feature_arrays(features: list[dict[str, float]] | dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+    if isinstance(features, dict):
+        return features
+    return features_to_arrays(features)
+
+
+def run_backtest(
+    bars: list[Bar],
+    features: list[dict[str, float]] | dict[str, np.ndarray],
+    genome: Genome,
+    initial_cash: float = 1000.0,
+    fee_rate: float = .001,
+    slippage: float = .0005,
+    market: MarketArrays | None = None,
+) -> Result:
+    """Evaluate close-of-bar signals at the following bar's open.
+
+    Stops/targets are checked against each candle's OHLC. If both are touched in
+    one candle that opens between them, stop-loss wins. A stop gap fills at the
+    worse opening price. Signal/time exits execute at the next open; final positions
+    are liquidated at the last close. Entry and exit fees both affect win/loss counts.
+    """
+    if initial_cash <= 0 or not (0 <= fee_rate < 1) or not (0 <= slippage < 1):
+        raise ValueError("Cash must be positive; fee and slippage must be in [0, 1)")
+    if not bars:
+        raise ValueError("Backtest requires at least one candle")
+
+    market = market or MarketArrays.from_bars(bars)
+    feature_arrays = _as_feature_arrays(features)
+    count = len(bars)
+    if len(market.close) != count or any(len(values) != count for values in feature_arrays.values()):
+        raise ValueError("Bars and feature arrays must have equal lengths")
+
+    entry_signals = np.asarray(genome.entry.evaluate_array(feature_arrays), dtype=bool)
+    exit_signals = np.asarray(genome.exit.evaluate_array(feature_arrays), dtype=bool)
+    entry_indices = np.flatnonzero(entry_signals[:-1])  # Last candle has no next open to execute at.
+
+    cash = float(initial_cash)
+    fees_paid = 0.0
+    trades = 0
+    wins = 0
+    exposure_bars = 0
+    equity_curve = np.full(count, initial_cash, dtype=np.float64)
+    signal_cursor = 0
+    signal_position = 0
+
+    while signal_position < len(entry_indices) and cash > 1e-12:
+        signal_index = int(entry_indices[signal_position])
+        signal_position += 1
+        if signal_index < signal_cursor:
+            continue
+        entry_index = signal_index + 1
+        if entry_index >= count:
+            break
+
+        entry_fill = market.open[entry_index] * (1.0 + slippage)
+        budget = min(cash, cash * genome.risk_fraction / max(genome.stop_loss, .003))
+        spend = min(cash, max(0.0, budget))
+        entry_fee = spend * fee_rate
+        quantity = max(0.0, (spend - entry_fee) / entry_fill)
+        if quantity <= 0:
+            break
+        cash_before_trade = cash
+        cash -= spend
+        fees_paid += entry_fee
+        stop_price = entry_fill * (1.0 - genome.stop_loss)
+        target_price = entry_fill * (1.0 + genome.take_profit)
+
+        last_held_index = min(count - 1, entry_index + max(1, genome.max_hold) - 1)
+        window = slice(entry_index, last_held_index + 1)
+        stop_hits = market.low[window] <= stop_price
+        target_hits = market.high[window] >= target_price
+        exit_hits = exit_signals[window]
+        event_mask = stop_hits | target_hits | exit_hits
+        event_offsets = np.flatnonzero(event_mask)
+        event_index = (entry_index + int(event_offsets[0])) if len(event_offsets) else last_held_index
+        offset = event_index - entry_index
+        stop_hit = bool(stop_hits[offset])
+        target_hit = bool(target_hits[offset])
+
+        if stop_hit and market.open[event_index] <= stop_price:
+            # A gap through the stop is known to happen first: fill at the worse open.
+            raw_exit = float(market.open[event_index])
+            exit_index = event_index
+        elif target_hit and market.open[event_index] >= target_price:
+            # A target gap is known to happen first; do not assume price improvement.
+            raw_exit = target_price
+            exit_index = event_index
+        elif stop_hit:
+            # If both levels trade after an open between them, assume stop-first.
+            raw_exit = stop_price
+            exit_index = event_index
+        elif target_hit:
+            raw_exit = target_price
+            exit_index = event_index
+        else:
+            # Exit rule or max-hold timeout is known only after this candle closes.
+            if event_index + 1 < count:
+                raw_exit = float(market.open[event_index + 1])
+                exit_index = event_index + 1
+            else:
+                raw_exit = float(market.close[event_index])
+                exit_index = event_index
+
+        exit_fill = raw_exit * (1.0 - slippage)
+        proceeds = quantity * exit_fill
+        exit_fee = proceeds * fee_rate
+        cash += proceeds - exit_fee
+        fees_paid += exit_fee
+        trades += 1
+        wins += int(proceeds - exit_fee - spend > 0.0)
+        exposure_bars += event_index - entry_index + 1
+
+        # Mark to market until the event candle closes; the account is cash thereafter.
+        equity_curve[entry_index:event_index + 1] = (
+            cash_before_trade - spend + quantity * market.close[entry_index:event_index + 1]
+        )
+        equity_curve[exit_index:] = cash
+        # A signal on the candle with an intrabar exit may act at that candle's close.
+        signal_cursor = event_index if exit_index == event_index else exit_index
+        signal_position = int(np.searchsorted(entry_indices, signal_cursor, side="left"))
+
+    # No signal on the final candle can open a trade without a following candle.
+    equity_curve[-1] = cash
+    peaks = np.maximum.accumulate(np.maximum(equity_curve, initial_cash))
+    drawdowns = np.divide(peaks - equity_curve, peaks, out=np.zeros_like(peaks), where=peaks > 0)
+    max_drawdown = float(np.max(drawdowns)) if len(drawdowns) else 0.0
+    if count > 1:
+        returns = np.divide(np.diff(equity_curve), equity_curve[:-1], out=np.zeros(count - 1),
+                            where=equity_curve[:-1] > 0)
+        volatility = float(np.std(returns, ddof=1)) if len(returns) > 1 else 0.0
+        sharpe = float(np.mean(returns) / volatility * sqrt(365 * 24)) if volatility > 1e-12 else 0.0
+    else:
+        sharpe = 0.0
+
+    final_equity = float(equity_curve[-1])
+    return Result(
+        initial_cash=float(initial_cash), final_equity=final_equity,
+        total_return_pct=(final_equity / initial_cash - 1.0) * 100.0,
+        max_drawdown_pct=max_drawdown * 100.0, sharpe_ratio=sharpe,
+        trades=trades, wins=wins, win_rate_pct=(wins / trades * 100.0) if trades else 0.0,
+        fees_paid=fees_paid, exposure_pct=exposure_bars / max(1, count) * 100.0,
+    )
+
+
+def score(result: Result) -> float:
+    if result.trades < 3:
+        return -100.0 + result.trades
+    return (result.total_return_pct - 1.35 * result.max_drawdown_pct
+            + min(max(result.sharpe_ratio, -2), 4) * 2.0 - max(0, 8 - result.trades) * 1.5)

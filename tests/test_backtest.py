@@ -1,12 +1,76 @@
-from omarbotai.market import Bar,build_features
-from omarbotai.genetics import Genome,Node
+from omarbotai.market import Bar, build_features
+from omarbotai.genetics import Genome, Node
 from omarbotai.backtest import run_backtest
 
+
 def test_backtest_returns_finite_metrics():
-    bars=[]; p=100.0
-    for i in range(150):
-        q=p*(1.002 if i%3 else .997)
-        bars.append(Bar(str(i),p,max(p,q)*1.002,min(p,q)*.998,q,100+i)); p=q
-    g=Genome(Node("gt",children=(Node("feature","ret_1"),Node("const",-1))),Node("gt",children=(Node("feature","ret_1"),Node("const",10))),.02,.04,20,.1)
-    r=run_backtest(bars,build_features(bars),g)
-    assert r.final_equity>0 and 0<=r.max_drawdown_pct<=100 and r.fees_paid>=0
+    bars = []
+    price = 100.0
+    for index in range(150):
+        close = price * (1.002 if index % 3 else .997)
+        bars.append(Bar(str(index), price, max(price, close) * 1.002,
+                        min(price, close) * .998, close, 100 + index))
+        price = close
+    genome = Genome(
+        Node("gt", children=(Node("feature", "ret_1"), Node("const", -1))),
+        Node("gt", children=(Node("feature", "ret_1"), Node("const", 10))),
+        .02, .04, 20, .1,
+    )
+    result = run_backtest(bars, build_features(bars), genome)
+    assert result.final_equity > 0
+    assert 0 <= result.max_drawdown_pct <= 100
+    assert result.fees_paid >= 0
+
+
+def test_entry_signal_executes_at_next_bar_open_not_signal_close():
+    bars = [
+        Bar("0", 100, 101, 99, 100, 10),
+        Bar("1", 100, 101, 99, 100, 10),
+        Bar("2", 200, 210, 200, 210, 10),
+    ]
+    feature_rows = [{"trigger": 0.0}, {"trigger": 1.0}, {"trigger": 0.0}]
+    genome = Genome(
+        Node("gt", children=(Node("feature", "trigger"), Node("const", .5))),
+        Node("gt", children=(Node("feature", "trigger"), Node("const", 10))),
+        .10, .40, 1, .10,
+    )
+    result = run_backtest(bars, feature_rows, genome)
+    # A next-open entry at 200 yields a small gain, not the huge gain from an invalid close fill at 100.
+    assert result.trades == 1
+    assert 1030 < result.final_equity < 1060
+
+
+def test_stop_loss_wins_when_stop_and_target_touch_same_candle():
+    bars = [
+        Bar("0", 100, 101, 99, 100, 10),
+        Bar("1", 100, 140, 80, 100, 10),
+    ]
+    feature_rows = [{"trigger": 1.0}, {"trigger": 0.0}]
+    genome = Genome(
+        Node("gt", children=(Node("feature", "trigger"), Node("const", .5))),
+        Node("gt", children=(Node("feature", "trigger"), Node("const", 10))),
+        .10, .30, 2, .10,
+    )
+    result = run_backtest(bars, feature_rows, genome)
+    assert result.trades == 1
+    assert result.wins == 0
+    assert 870 < result.final_equity < 920
+
+
+def test_known_opening_gap_is_resolved_before_intrabar_stop_first_rule():
+    bars = [
+        Bar("0", 100, 101, 99, 100, 10),
+        Bar("1", 100, 105, 95, 100, 10),
+        Bar("2", 140, 145, 80, 120, 10),
+    ]
+    feature_rows = [{"trigger": 1.0}, {"trigger": 0.0}, {"trigger": 0.0}]
+    genome = Genome(
+        Node("gt", children=(Node("feature", "trigger"), Node("const", .5))),
+        Node("gt", children=(Node("feature", "trigger"), Node("const", 10))),
+        .10, .30, 3, .10,
+    )
+    result = run_backtest(bars, feature_rows, genome)
+    # The open gaps above target before the later low reaches the stop.
+    assert result.trades == 1
+    assert result.wins == 1
+    assert result.final_equity > 1200
