@@ -79,3 +79,12 @@ Each completed run overwrites:
 - reports/evolution_report.html
 
 The report includes the dataset fingerprint, chronological training windows, per-window strategy and buy-and-hold metrics, candidate acceptance decision, rejection reasons, distinct validation-candidate count, and generation history.
+
+
+## Stage 08 — Behavioural evolution and learning memory
+
+- Behavioural diversity is measured from observed returns by market regime, trade frequency, exposure and drawdown. Structurally different expression trees that trade alike share a behavioural niche.
+- Elites are selected from distinct behavioural niches before the remaining elite slots are filled by fitness rank. Mutation probability adapts to behavioural diversity (30%, 45%, or 60%) to increase exploration when behaviour collapses.
+- A bounded persistent memory records repeated behavioural outcomes, mean/best fitness, and failure frequency. Repeatedly weak behaviours receive a small selection penalty; unseen behaviours receive a small exploration bonus. The default file is reports/behavior_memory.json, loaded at the start of fresh experiments and updated after every generation. It is also embedded in checkpoints and restored on resume. Use --memory PATH to choose another store.
+- The report records regime labels, behavioural diversity, memory observation counts, and per-generation diversity. The memory is experimental selection guidance, not a learned causal explanation of market moves and not evidence of predictive skill.
+- Market-regime labels are retrospective descriptors of each training window (trend and volatility). They are used only to group historical evaluation results; they are not future-known trading signals.

@@ -87,7 +87,7 @@ def write_report(result: dict, out_dir: str = "reports") -> tuple[Path, Path]:
         metrics = fold["metrics"]
         benchmark = benchmark_folds.get(fold["fold"], {})
         fold_rows += (
-            f'<tr><td>{fold["fold"]}</td><td>{html.escape(fold["start_timestamp"])} → '
+            f'<tr><td>{fold["fold"]}</td><td>{html.escape(fold.get("regime", "n/a"))}</td><td>{html.escape(fold["start_timestamp"])} → '
             f'{html.escape(fold["end_timestamp"])}</td><td>{metrics["total_return_pct"]:.2f}%</td>'
             f'<td>{benchmark.get("total_return_pct", 0.0):.2f}%</td>'
             f'<td>{metrics["max_drawdown_pct"]:.2f}%</td><td>{metrics["trades"]}</td>'
@@ -100,10 +100,18 @@ def write_report(result: dict, out_dir: str = "reports") -> tuple[Path, Path]:
         f'<td>{item["worst_train_fold_return_pct"]:.2f}%</td>'
         f'<td>{item["worst_fold_drawdown_pct"]:.2f}%</td>'
         f'<td>{item["profitable_folds"]}</td><td>{item["unique_genomes"]}</td>'
+        f'<td>{item.get("unique_behaviors", 0)}</td><td>{item.get("behavior_diversity", 0.0):.1%}</td>'
         f'<td>{item["elapsed_seconds"]:.1f}s</td></tr>'
         for item in result["history"]
     )
     bars = result["bars"]
+    memory = result.get("behavior_memory", {})
+    memory_summary = (
+        f'<p class="note">Behaviour memory: {memory.get("unique_behaviors_seen", 0)} distinct behaviour patterns · '
+        f'{memory.get("total_observations", 0)} observations · '
+        f'{memory.get("profitable_observations", 0)} profitable-pattern observations · '
+        f'{memory.get("failed_observations", 0)} failed-pattern observations.</p>'
+    )
     warning = html.escape(result["warning"])
     protocol = html.escape(result["selection_protocol"])
     gate_label = "ACCEPTED" if selection.get("accepted") else "REJECTED"
@@ -133,14 +141,15 @@ small,.muted{{color:#a8bbd2}}table{{width:100%;border-collapse:collapse}}td,th{{
 <p class="note">{bars["total"]:,} candles: {bars["train"]:,} training, {bars["validation"]:,} validation, {bars["test"]:,} final diagnostic period.</p>
 <p class="note">{protocol}</p>
 <p class="note">Distinct validation candidates: {result["candidate_count"]} · training folds: {result["config"]["training_folds"]}</p>
+{memory_summary}
 <p class="note">SHA-256: <code>{html.escape(result["data"]["sha256"])}</code></p>
 <p class="note warning">{warning}</p></section>
 <section class="card"><h2>Candidate acceptance: <span class="{gate_class}">{gate_label}</span></h2>
 <p class="note">{html.escape(criteria_text)}</p>
 <ul>{rejection_items}</ul></section>
 {''.join(sections)}
-<section class="card"><h2>Training window consistency</h2><div style="overflow-x:auto"><table><thead><tr><th>Fold</th><th>Period</th><th>Strategy return</th><th>BTC buy-hold return</th><th>Max DD</th><th>Trades</th><th>Fitness</th></tr></thead><tbody>{fold_rows}</tbody></table></div></section>
-<section class="card"><h2>Evolution by generation</h2><div style="overflow-x:auto"><table><thead><tr><th>Generation</th><th>Best robust fitness</th><th>Median fitness</th><th>Mean fold return</th><th>Worst fold return</th><th>Worst fold DD</th><th>Profitable folds</th><th>Unique genomes</th><th>Elapsed</th></tr></thead><tbody>{history_rows}</tbody></table></div></section>
+<section class="card"><h2>Training window consistency</h2><div style="overflow-x:auto"><table><thead><tr><th>Fold</th><th>Market regime</th><th>Period</th><th>Strategy return</th><th>BTC buy-hold return</th><th>Max DD</th><th>Trades</th><th>Fitness</th></tr></thead><tbody>{fold_rows}</tbody></table></div></section>
+<section class="card"><h2>Evolution by generation</h2><div style="overflow-x:auto"><table><thead><tr><th>Generation</th><th>Best robust fitness</th><th>Median fitness</th><th>Mean fold return</th><th>Worst fold return</th><th>Worst fold DD</th><th>Profitable folds</th><th>Unique genomes</th><th>Unique behaviours</th><th>Behaviour diversity</th><th>Elapsed</th></tr></thead><tbody>{history_rows}</tbody></table></div></section>
 <section class="card"><h2>Execution assumptions and limitations</h2>
 <p class="note">Signals are computed from completed candles and entries execute at the following candle open. Stop-loss and take-profit are checked against OHLC; when both levels trade within one candle that opens between them, stop-loss is assumed first. Stop gaps fill at the worse opening price. Signal and max-hold exits execute at the next open. Open positions at a segment end are liquidated at the final close.</p>
 <p class="note">Fees apply on entry and exit. Slippage applies to both sides. Buy-and-hold benchmark invests at the first candle open and liquidates at the final close.</p>

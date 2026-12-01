@@ -17,7 +17,7 @@ from .genetics import Genome, crossover, genome_signature, mutate, species_signa
 from .market import Bar, build_features, features_to_arrays
 
 ProgressCallback = Callable[[dict], None]
-CHECKPOINT_VERSION = 4
+CHECKPOINT_VERSION = 5
 DEFAULT_FINALIST_COUNT = 25
 
 
@@ -63,38 +63,44 @@ def _build_training_windows(
     features: dict,
     train_end: int,
     fold_count: int,
-) -> list[tuple[int, int, list[Bar], dict, MarketArrays]]:
+) -> list[tuple[int, int, list[Bar], dict, MarketArrays, str]]:
     if fold_count < 2:
         raise ValueError("training_folds must be at least 2")
     boundaries = [round(index * train_end / fold_count) for index in range(fold_count + 1)]
-    windows = []
+    provisional = []
     for index in range(fold_count):
         start, end = boundaries[index], boundaries[index + 1]
         window_bars = bars[start:end]
         if len(window_bars) < 50:
             raise ValueError("Each chronological training fold must contain at least 50 candles")
-        windows.append((
-            start,
-            end,
-            window_bars,
-            _slice_features(features, start, end),
-            MarketArrays.from_bars(window_bars),
-        ))
+        closes = np.asarray([bar.close for bar in window_bars], dtype=float)
+        returns = np.diff(closes) / np.maximum(closes[:-1], 1e-12)
+        volatility = float(np.std(returns)) if len(returns) else 0.0
+        trend_return = float((closes[-1] / closes[0] - 1.0) * 100.0)
+        provisional.append((start, end, window_bars, _slice_features(features, start, end),
+                            MarketArrays.from_bars(window_bars), trend_return, volatility))
+    volatility_median = float(np.median([item[6] for item in provisional]))
+    windows = []
+    for start, end, window_bars, fold_features, market, trend_return, volatility in provisional:
+        trend = "bull" if trend_return >= 2.0 else "bear" if trend_return <= -2.0 else "sideways"
+        volatility_band = "high_volatility" if volatility > volatility_median else "low_volatility"
+        windows.append((start, end, window_bars, fold_features, market, f"{trend}_{volatility_band}"))
     return windows
 
 
 def _evaluate_training_windows(
     genome: Genome,
-    windows: list[tuple[int, int, list[Bar], dict, MarketArrays]],
+    windows: list[tuple[int, int, list[Bar], dict, MarketArrays, str]],
     cash: float,
     fee: float,
     slippage: float,
 ) -> dict:
     fold_results = []
-    for fold_number, (start, end, bars, features, market) in enumerate(windows, start=1):
+    for fold_number, (start, end, bars, features, market, regime) in enumerate(windows, start=1):
         metrics = _evaluate(genome, bars, features, market, cash, fee, slippage)
         fold_results.append({
             "fold": fold_number,
+            "regime": regime,
             "start_timestamp": bars[0].timestamp,
             "end_timestamp": bars[-1].timestamp,
             "metrics": metrics,
@@ -106,12 +112,30 @@ def _evaluate_training_windows(
     total_trades = sum(int(item["trades"]) for item in metrics_list)
     total_wins = sum(int(item["wins"]) for item in metrics_list)
     profitable_folds = sum(value > 0 for value in returns)
-    # Reward a strong median fold, penalize unstable fitness and losing market regimes.
+    # Score chronological consistency and consistency across classified regimes.
     robust_fitness = (
         median(fitness_values)
         - 0.50 * pstdev(fitness_values)
         - 2.0 * (len(returns) - profitable_folds)
     )
+    grouped_regimes: dict[str, list[dict]] = {}
+    for fold in fold_results:
+        grouped_regimes.setdefault(fold["regime"], []).append(fold["metrics"])
+    regime_summary = {}
+    regime_fitness = []
+    losing_regimes = 0
+    for label, members in sorted(grouped_regimes.items()):
+        regime_return = fmean(float(item["total_return_pct"]) for item in members)
+        regime_score = median(float(item["fitness"]) for item in members)
+        regime_fitness.append(regime_score)
+        losing_regimes += regime_return <= 0
+        regime_summary[label] = {
+            "windows": len(members), "mean_return_pct": regime_return,
+            "median_fitness": regime_score,
+            "profitable_windows": sum(float(item["total_return_pct"]) > 0 for item in members),
+        }
+    regime_robust_fitness = median(regime_fitness) - 0.50 * pstdev(regime_fitness) - 2.0 * losing_regimes
+    composite_fitness = 0.75 * robust_fitness + 0.25 * regime_robust_fitness
     mean_return = fmean(returns)
 
     return {
@@ -128,7 +152,12 @@ def _evaluate_training_windows(
         "win_rate_pct": total_wins / total_trades * 100.0 if total_trades else 0.0,
         "fees_paid": sum(float(item["fees_paid"]) for item in metrics_list),
         "exposure_pct": fmean(float(item["exposure_pct"]) for item in metrics_list),
-        "fitness": robust_fitness,
+        "fitness": composite_fitness,
+        "chronological_fitness": robust_fitness,
+        "regime_fitness": regime_robust_fitness,
+        "regime_summary": regime_summary,
+        "regime_count": len(regime_summary),
+        "losing_regimes": losing_regimes,
         "fold_count": len(fold_results),
         "profitable_folds": profitable_folds,
         "mean_fold_fitness": fmean(fitness_values),
@@ -202,6 +231,58 @@ def _select_validation_candidate(
     return finalists[0], False
 
 
+def _behavior_signature(metrics: dict) -> tuple:
+    """Coarse phenotype fingerprint based on observed trading behaviour, not ancestry."""
+    regimes = metrics.get("regime_summary", {})
+    regime_bins = tuple(
+        (label, round(float(item["mean_return_pct"]) * 2),
+         int(item["profitable_windows"]))
+        for label, item in sorted(regimes.items())
+    )
+    return (
+        regime_bins,
+        int(metrics.get("trades", 0)) // 3,
+        round(float(metrics.get("exposure_pct", 0.0)) / 5.0),
+        round(float(metrics.get("max_drawdown_pct", 0.0))),
+    )
+
+
+def _memory_adjustment(raw_fitness: float, memory_record: dict | None) -> float:
+    """Apply a small, bounded repeat-outcome adjustment to selection fitness."""
+    if not memory_record:
+        return raw_fitness + 0.15
+    average = float(memory_record.get("mean_fitness", 0.0))
+    failure_rate = float(memory_record.get("failure_rate", 0.0))
+    failure_penalty = min(0.60, max(0.0, -average) * 0.02 + failure_rate * 0.15)
+    success_credit = min(0.10, max(0.0, average) * 0.005)
+    return raw_fitness - failure_penalty + success_credit
+
+
+def _update_behavior_memory(memory: dict, signature: tuple, metrics: dict) -> None:
+    key = json.dumps(signature, separators=(",", ":"), sort_keys=True)
+    record = memory.setdefault(key, {
+        "samples": 0, "mean_fitness": 0.0, "best_fitness": float("-inf"),
+        "profitable_samples": 0, "failure_samples": 0,
+    })
+    samples = int(record["samples"]) + 1
+    fitness = float(metrics["fitness"])
+    record["samples"] = samples
+    record["mean_fitness"] += (fitness - float(record["mean_fitness"])) / samples
+    record["best_fitness"] = max(float(record["best_fitness"]), fitness)
+    failed = float(metrics["total_return_pct"]) <= 0 or int(metrics.get("losing_regimes", 0)) > 0
+    record["failure_samples"] = int(record["failure_samples"]) + int(failed)
+    record["profitable_samples"] = int(record["profitable_samples"]) + int(not failed)
+    record["failure_rate"] = record["failure_samples"] / samples
+    if len(memory) > 2048:
+        memory.pop(next(iter(memory)))
+
+
+def _behavior_diversity(ranked: list[tuple]) -> float:
+    if not ranked:
+        return 0.0
+    return len({_behavior_signature(item[2]) for item in ranked}) / len(ranked)
+
+
 def _benchmark_summary(
     windows: list[tuple[int, int, list[Bar], dict, MarketArrays]],
     validation: list[Bar],
@@ -210,9 +291,10 @@ def _benchmark_summary(
     slippage: float,
 ) -> dict:
     training_folds = []
-    for index, (_, _, fold_bars, _, _) in enumerate(windows, start=1):
+    for index, (_, _, fold_bars, _, _, regime) in enumerate(windows, start=1):
         training_folds.append({
             "fold": index,
+            "regime": regime,
             "start_timestamp": fold_bars[0].timestamp,
             "end_timestamp": fold_bars[-1].timestamp,
             **asdict(buy_and_hold(fold_bars, cash, fee, slippage)),
@@ -246,6 +328,7 @@ def evolve(
     min_profitable_folds: int = 2,
     min_validation_return_pct: float = 0.0,
     max_validation_drawdown_pct: float = 20.0,
+    behavior_memory_path: str | Path | None = None,
 ) -> dict:
     if population_size < 10 or generations < 1:
         raise ValueError("population_size must be >=10 and generations >=1")
@@ -291,6 +374,8 @@ def evolve(
     checkpoint = Path(checkpoint_path) if checkpoint_path is not None else None
     rng = random.Random(seed)
     history: list[dict] = []
+    behavior_memory: dict = {}
+    memory_file = Path(behavior_memory_path) if behavior_memory_path is not None else None
     next_id = population_size
     completed_generations = 0
 
@@ -311,11 +396,17 @@ def evolve(
         if len(population) != population_size:
             raise ValueError("Checkpoint population size is invalid")
         history = list(saved.get("history", []))
+        behavior_memory = dict(saved.get("behavior_memory", {}))
         next_id = int(saved["next_id"])
         rng.setstate(_nested_tuple(saved["rng_state"]))
         _report_progress(progress_callback, phase="resumed", completed=completed_generations,
                          generations=generations, checkpoint=str(checkpoint))
     else:
+        if memory_file is not None and memory_file.exists():
+            saved_memory = json.loads(memory_file.read_text(encoding="utf-8"))
+            if saved_memory.get("memory_version") != 1 or not isinstance(saved_memory.get("entries"), dict):
+                raise ValueError("Behaviour memory file has an unsupported or invalid format")
+            behavior_memory = dict(saved_memory["entries"])
         population = [Genome.random(rng, index) for index in range(population_size)]
 
     _report_progress(progress_callback, phase="features", total=len(bars))
@@ -334,24 +425,36 @@ def evolve(
                          generations=generations, population=population_size, training_folds=training_folds)
         started = time.monotonic()
         ranked: list[tuple[float, Genome, dict]] = []
+        pending_memory: list[tuple[tuple, dict]] = []
         best_so_far = float("-inf")
         update_every = max(1, population_size // 20)
         for index, genome in enumerate(population, start=1):
             metrics = _evaluate_training_windows(genome, training_windows, initial_cash, fee, slippage)
-            fitness = float(metrics["fitness"])
-            ranked.append((fitness, genome, metrics))
-            best_so_far = max(best_so_far, fitness)
+            raw_fitness = float(metrics["fitness"])
+            signature = _behavior_signature(metrics)
+            key = json.dumps(signature, separators=(",", ":"), sort_keys=True)
+            adjusted_fitness = _memory_adjustment(raw_fitness, behavior_memory.get(key))
+            metrics["raw_fitness"] = raw_fitness
+            metrics["memory_adjusted_fitness"] = adjusted_fitness
+            metrics["behavior_signature"] = list(signature)
+            pending_memory.append((signature, metrics))
+            ranked.append((adjusted_fitness, genome, metrics))
+            best_so_far = max(best_so_far, adjusted_fitness)
             if index == 1 or index % update_every == 0 or index == population_size:
                 _report_progress(progress_callback, phase="evaluating", generation=generation_number,
                                  generations=generations, completed=index, total=population_size,
                                  best_fitness=best_so_far, elapsed_seconds=time.monotonic() - started)
 
+        for signature, observed_metrics in pending_memory:
+            _update_behavior_memory(behavior_memory, signature, observed_metrics)
         ranked.sort(key=lambda item: item[0], reverse=True)
         species: dict[tuple, list[tuple[float, Genome, dict]]] = {}
+        behavior_niches: dict[tuple, list[tuple[float, Genome, dict]]] = {}
         for item in ranked:
             species.setdefault(species_signature(item[1]), []).append(item)
+            behavior_niches.setdefault(_behavior_signature(item[2]), []).append(item)
         elite_count = max(2, int(population_size * elite_fraction))
-        niche_champions = sorted((members[0] for members in species.values()),
+        niche_champions = sorted((members[0] for members in behavior_niches.values()),
                                  key=lambda item: item[0], reverse=True)
         elites = niche_champions[:elite_count]
         if len(elites) < elite_count:
@@ -368,16 +471,22 @@ def evolve(
             "profitable_folds": ranked[0][2]["profitable_folds"],
             "unique_genomes": len({genome_signature(item[1]) for item in ranked}),
             "species_count": len(species),
+            "behavior_niches": len(behavior_niches),
+            "unique_behaviors": len(behavior_niches),
+            "behavior_diversity": len(behavior_niches) / len(ranked),
+            "regime_count": ranked[0][2]["regime_count"],
             "elapsed_seconds": time.monotonic() - started,
         })
 
         if generation_index < generations - 1:
             pool = ranked[:max(elite_count, population_size // 2)]
+            diversity = _behavior_diversity(ranked)
+            mutation_probability = 0.30 if diversity >= 0.70 else 0.45 if diversity >= 0.40 else 0.60
             next_population = [item[1] for item in elites]
             while len(next_population) < population_size:
                 parent_one = max(rng.sample(pool, min(tournament_size, len(pool))),
                                  key=lambda item: item[0])[1]
-                if rng.random() < .7:
+                if rng.random() >= mutation_probability:
                     parent_two = max(rng.sample(pool, min(tournament_size, len(pool))),
                                      key=lambda item: item[0])[1]
                     child = crossover(parent_one, parent_two, rng, next_id)
@@ -391,6 +500,11 @@ def evolve(
             final_ranked = ranked
 
         completed_generations = generation_number
+        if memory_file is not None:
+            _write_checkpoint(memory_file, {
+                "memory_version": 1,
+                "entries": behavior_memory,
+            })
         if checkpoint is not None:
             _write_checkpoint(checkpoint, {
                 "checkpoint_version": CHECKPOINT_VERSION,
@@ -400,6 +514,7 @@ def evolve(
                 "next_id": next_id,
                 "rng_state": rng.getstate(),
                 "history": history,
+                "behavior_memory": behavior_memory,
                 "population": [genome.to_dict() for genome in population],
             })
         _report_progress(progress_callback, phase="generation_complete", generation=generation_number,
@@ -409,6 +524,10 @@ def evolve(
                          worst_fold_drawdown_pct=ranked[0][2]["max_drawdown_pct"],
                          profitable_folds=ranked[0][2]["profitable_folds"],
                          unique_genomes=history[-1]["unique_genomes"], species_count=len(species),
+                         unique_behaviors=history[-1]["unique_behaviors"],
+                         behavior_diversity=history[-1]["behavior_diversity"],
+                         mutation_probability=(0.30 if history[-1]["behavior_diversity"] >= 0.70 else
+                                               0.45 if history[-1]["behavior_diversity"] >= 0.40 else 0.60),
                          elapsed_seconds=history[-1]["elapsed_seconds"],
                          checkpoint=str(checkpoint) if checkpoint else None)
 
@@ -477,11 +596,20 @@ def evolve(
         "winner": winner,
         "finalists": finalists,
         "candidate_count": total_candidates,
+        "behavior_memory": {
+            "path": str(memory_file) if memory_file is not None else None,
+            "unique_behaviors_seen": len(behavior_memory),
+            "total_observations": sum(int(item.get("samples", 0)) for item in behavior_memory.values()),
+            "profitable_observations": sum(int(item.get("profitable_samples", 0)) for item in behavior_memory.values()),
+            "failed_observations": sum(int(item.get("failure_samples", 0)) for item in behavior_memory.values()),
+            "entries": behavior_memory,
+        },
         "selection": winner["selection"],
         "benchmarks": benchmarks,
         "selection_protocol": (
             f"Evolution ranks candidates using {training_folds} disjoint chronological windows inside the first 70%; "
             f"the top {total_candidates} unique training candidates are ranked on the next 15%; "
+            "each window is labelled by trend and volatility; fitness combines chronological and regime consistency; "
             "a candidate must pass explicit training/validation acceptance gates before the final 15% is evaluated."
         ),
         "warning": (

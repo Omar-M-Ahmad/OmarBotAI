@@ -61,6 +61,7 @@ def _progress(event: dict) -> None:
             f" | worst DD {event['worst_fold_drawdown_pct']:.2f}%"
             f" | profitable folds {event['profitable_folds']}"
             f" | unique genomes {event['unique_genomes']}"
+            f" | unique behaviours {event.get('unique_behaviors', 0)} ({event.get('behavior_diversity', 0.0):.0%})"
             f" | species {event['species_count']}", flush=True
         )
         if event.get("checkpoint"):
@@ -104,6 +105,8 @@ def main() -> None:
     parser.add_argument("--slippage", type=float, default=.0005)
     parser.add_argument("--out", default="reports")
     parser.add_argument("--checkpoint", default="reports/evolution_checkpoint.json")
+    parser.add_argument("--memory", default="reports/behavior_memory.json",
+                        help="Persistent behavioural outcome memory shared across fresh experiments")
     parser.add_argument("--resume", action="store_true", help="Resume from checkpoint using identical data and settings")
     parser.add_argument("--no-checkpoint", action="store_true", help="Disable generation checkpoints")
     parser.add_argument("--demo-data", action="store_true", help="Synthetic data smoke test only")
@@ -130,6 +133,7 @@ def main() -> None:
             min_profitable_folds=args.min_profitable_folds,
             min_validation_return_pct=args.min_validation_return,
             max_validation_drawdown_pct=args.max_validation_drawdown,
+            behavior_memory_path=args.memory,
         )
     except KeyboardInterrupt:
         print("\nInterrupted. The last completed generation remains in the checkpoint.", file=sys.stderr, flush=True)
@@ -159,6 +163,7 @@ def main() -> None:
         },
         "cli_module": __file__,
         "candidate_count": result["candidate_count"],
+        "behavior_memory": {key: value for key, value in result.get("behavior_memory", {}).items() if key != "entries"},
         "bars": result["bars"],
         "elapsed": _elapsed(time.monotonic() - started),
         "json_report": str(json_path),

@@ -18,7 +18,7 @@ jobs:
       - run: python -m compileall -q src tests
       - run: python -m pytest -q
       - name: Run BTC Spot historical integration smoke test
-        run: omarbotai --data data/BTCUSDT_1h.csv --population 100 --generations 2 --no-checkpoint --out /tmp/omarbotai-ci-report
+        run: omarbotai --data data/BTCUSDT_1h.csv --population 100 --generations 2 --no-checkpoint --memory /tmp/omarbotai-ci-memory.json --out /tmp/omarbotai-ci-report
       - name: Upload historical experiment reports
         uses: actions/upload-artifact@v4
         with:

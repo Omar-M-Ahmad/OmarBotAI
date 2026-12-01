@@ -26,12 +26,17 @@ def test_evolution_uses_three_chronological_segments_and_checkpoint(tmp_path):
     assert result["bars"] == {"total": 400, "train": 280, "validation": 60, "test": 60}
     assert "train" in result["winner"] and "validation" in result["winner"] and "test" in result["winner"]
     assert checkpoint.exists()
+    saved_checkpoint = __import__("json").loads(checkpoint.read_text(encoding="utf-8"))
+    assert "behavior_memory" in saved_checkpoint
     assert any(event["phase"] == "evaluating" for event in events)
     assert any(event["phase"] == "generation_complete" for event in events)
     assert any(event["phase"] == "validating" for event in events)
 
     training = result["winner"]["train"]
     assert training["fold_count"] == 3
+    assert training["regime_count"] >= 1
+    assert all("regime" in fold for fold in training["folds"])
+    assert result["behavior_memory"]["total_observations"] >= 10
     assert len(training["folds"]) == 3
     assert 0 <= training["profitable_folds"] <= 3
     fold_starts = [fold["start_timestamp"] for fold in training["folds"]]
@@ -161,3 +166,64 @@ def test_selection_rejects_only_when_every_finalist_fails():
     assert accepted is False
     assert winner["selection"]["accepted"] is False
     assert "training windows" in " ".join(winner["selection"]["rejection_reasons"])
+
+
+def test_behavior_memory_rewards_new_patterns_and_penalizes_repeated_failures():
+    from omarbotai.evolution import _behavior_signature, _memory_adjustment, _update_behavior_memory
+
+    metrics = {
+        "fitness": -4.0, "total_return_pct": -1.0, "losing_regimes": 2,
+        "trades": 3, "exposure_pct": 10.0, "max_drawdown_pct": 4.0,
+        "regime_summary": {"bear_high_volatility": {
+            "mean_return_pct": -1.0, "profitable_windows": 0,
+        }},
+    }
+    signature = _behavior_signature(metrics)
+    memory = {}
+    assert _memory_adjustment(-4.0, None) > -4.0
+    _update_behavior_memory(memory, signature, metrics)
+    key = __import__("json").dumps(signature, separators=(",", ":"), sort_keys=True)
+    record = memory[key]
+    assert record["failure_samples"] == 1
+    assert record["failure_rate"] == 1.0
+    assert _memory_adjustment(-4.0, record) < -4.0
+
+
+def test_behavior_signature_groups_similar_outcomes():
+    from omarbotai.evolution import _behavior_signature
+
+    base = {
+        "trades": 9, "exposure_pct": 21.0, "max_drawdown_pct": 5.1,
+        "regime_summary": {"bull_low_volatility": {
+            "mean_return_pct": 2.1, "profitable_windows": 2,
+        }},
+    }
+    near = {
+        "trades": 10, "exposure_pct": 22.0, "max_drawdown_pct": 5.2,
+        "regime_summary": {"bull_low_volatility": {
+            "mean_return_pct": 2.2, "profitable_windows": 2,
+        }},
+    }
+    assert _behavior_signature(base) == _behavior_signature(near)
+
+
+def test_behavior_memory_persists_between_fresh_experiments(tmp_path):
+    import json
+
+    memory_path = tmp_path / "behavior_memory.json"
+    bars = _bars(600)
+    first = evolve(
+        bars, population_size=10, generations=1, seed=31,
+        checkpoint_path=None, behavior_memory_path=memory_path,
+    )
+    saved_first = json.loads(memory_path.read_text(encoding="utf-8"))
+    first_observations = first["behavior_memory"]["total_observations"]
+    assert saved_first["memory_version"] == 1
+    assert first_observations == 10
+
+    second = evolve(
+        bars, population_size=10, generations=1, seed=31,
+        checkpoint_path=None, behavior_memory_path=memory_path,
+    )
+    assert second["behavior_memory"]["total_observations"] > first_observations
+    assert second["behavior_memory"]["path"] == str(memory_path)
