@@ -28,6 +28,20 @@ def test_evolution_uses_three_chronological_segments_and_checkpoint(tmp_path):
     assert checkpoint.exists()
     assert any(event["phase"] == "evaluating" for event in events)
     assert any(event["phase"] == "generation_complete" for event in events)
+    assert any(event["phase"] == "validating" for event in events)
+
+    training = result["winner"]["train"]
+    assert training["fold_count"] == 3
+    assert len(training["folds"]) == 3
+    assert 0 <= training["profitable_folds"] <= 3
+    fold_starts = [fold["start_timestamp"] for fold in training["folds"]]
+    assert len(set(fold_starts)) == 3
+    assert len(result["benchmarks"]["training"]["folds"]) == 3
+    assert "diagnostic holdout" in result["warning"]
+    assert result["candidate_count"] == len(result["finalists"])
+    from omarbotai.genetics import Genome, genome_signature
+    signatures = [genome_signature(Genome.from_dict(item["genome"])) for item in result["finalists"]]
+    assert len(signatures) == len(set(signatures))
 
     resumed = evolve(_bars(), population_size=10, generations=2, seed=7,
                      checkpoint_path=checkpoint, resume=True)

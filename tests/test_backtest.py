@@ -1,6 +1,6 @@
 from omarbotai.market import Bar, build_features
 from omarbotai.genetics import Genome, Node
-from omarbotai.backtest import run_backtest
+from omarbotai.backtest import buy_and_hold, run_backtest
 
 
 def test_backtest_returns_finite_metrics():
@@ -74,3 +74,17 @@ def test_known_opening_gap_is_resolved_before_intrabar_stop_first_rule():
     assert result.trades == 1
     assert result.wins == 1
     assert result.final_equity > 1200
+
+
+
+def test_buy_and_hold_benchmark_includes_entry_exit_costs():
+    bars = [
+        Bar("0", 100, 111, 99, 110, 100),
+        Bar("1", 110, 122, 109, 121, 100),
+    ]
+    result = buy_and_hold(bars, initial_cash=1000, fee_rate=.001, slippage=.001)
+    assert result.trades == 1
+    assert result.exposure_pct == 100
+    assert result.fees_paid > 0
+    assert 0 < result.total_return_pct < 21.0
+    assert 0 <= result.max_drawdown_pct <= 100

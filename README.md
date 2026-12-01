@@ -20,27 +20,32 @@ The downloader uses Binance's public **Spot** archive, requires no API key, and 
 
     omarbotai --data data/BTCUSDT_1h.csv --population 100 --generations 2
 
-Scale up after confirming runtime and reviewing the report:
+Each genome is scored on three disjoint chronological windows inside the first 70% of the dataset. Increase or decrease this with `--training-folds` (each window must contain at least 50 candles). The CLI displays per-generation progress and validation-candidate progress.
+
+Scale up only after reviewing all fold results:
 
     omarbotai --data data/BTCUSDT_1h.csv --population 1000 --generations 20
 
-The console reports generation and individual evaluation progress. A checkpoint is atomically saved after every completed generation to reports/evolution_checkpoint.json. To resume with the exact same CSV and settings:
+A generation checkpoint is atomically saved to reports/evolution_checkpoint.json. To resume with the exact same CSV, population, generations, seed, fees, slippage and training-fold setting:
 
     omarbotai --data data/BTCUSDT_1h.csv --population 1000 --generations 20 --resume
 
-The checkpoint validates a SHA-256 fingerprint of all candles and the full experiment configuration. Resume is rejected if either differs. The --no-checkpoint option disables checkpoint creation; --checkpoint PATH chooses another checkpoint file.
+The checkpoint validates a SHA-256 fingerprint of all candles and the full experiment configuration. Resume is rejected if either differs. A checkpoint created by an older evolution version is intentionally incompatible; start a fresh run after upgrading. The `--no-checkpoint` option disables checkpoint creation; `--checkpoint PATH` chooses another checkpoint file.
 
-## Backtest integrity
+## Evaluation integrity
 
 - The CSV must have at least 300 rows, finite OHLCV values, valid candle bounds, and strictly increasing timestamps when timestamps are supplied.
 - Features use only the current completed candle and prior candles. UTC time features are derived from candle timestamps.
-- The experiment is split chronologically into **70% training, 15% validation, and 15% final test**. Feature warm-up uses only prior candles across split boundaries.
-- Genetic evolution ranks candidates using training only. Validation chooses one champion. The final test segment evaluates that champion once and is never used to rank candidates.
+- Data is split chronologically into **70% training, 15% validation, and 15% final diagnostic test**.
+- The 70% training segment is divided into non-overlapping chronological windows. Every genome is tested independently in each window from a fresh cash balance; its robust fitness rewards a strong median result and penalizes unstable or losing windows.
+- Validation evaluates only the top 25 distinct training candidates (or fewer when fewer unique genomes exist) and chooses one champion. The final 15% is evaluated once after selection and never ranks candidates.
+- **The final 15% in the current BTC dataset has already appeared in earlier reports. It is therefore a diagnostic holdout, not a pristine untouched test for continued tuning.** Reserve genuinely new future data for a final confirmation.
+- A buy-and-hold BTC benchmark is included for training windows, validation and final test. It includes entry/exit fees and slippage.
 - Entry conditions are evaluated at a candle close and filled at the next candle open with slippage and entry fees.
 - Stop-loss and take-profit are checked against OHLC. If both levels trade within one candle that opens between them, stop-loss is assumed first. An opening gap through a stop fills at the worse open; a gap above target is handled at the target price.
-- Signal and max-hold exits execute at the next open. Any position still open at the dataset end is liquidated at the final close.
+- Signal and max-hold exits execute at the next open. Any position still open at a segment end is liquidated at the final close.
 - Fees are applied on entry and exit. Trade win/loss classification includes both fees.
-- The simulator does not model order-book depth, partial fills, market impact, exchange outages, or live execution latency. Do not repeatedly tune against the final test segment; use new unseen data for future confirmation.
+- The simulator does not model order-book depth, partial fills, market impact, exchange outages, or live execution latency.
 
 ## Reports
 
@@ -49,4 +54,4 @@ Each completed run overwrites:
 - reports/evolution_results.json
 - reports/evolution_report.html
 
-The report includes training, validation, and untouched-test metrics, dataset fingerprint, and generation history.
+The report includes the dataset fingerprint, chronological training windows, per-window strategy and buy-and-hold metrics, distinct validation-candidate count, generation history, validation and final-test results.

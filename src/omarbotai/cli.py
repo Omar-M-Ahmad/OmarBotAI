@@ -42,23 +42,33 @@ def _progress(event: dict) -> None:
     elif phase == "resumed":
         print(f"Resuming from checkpoint: {event['completed']}/{event['generations']} generations complete.", flush=True)
     elif phase == "generation_start":
-        print(f"\nGeneration {event['generation']}/{event['generations']} — evaluating {event['population']:,} brains", flush=True)
+        print(
+            f"\nGeneration {event['generation']}/{event['generations']} — "
+            f"evaluating {event['population']:,} brains across {event['training_folds']} training windows",
+            flush=True,
+        )
     elif phase == "evaluating":
         percent = event["completed"] / event["total"] * 100
         line = (f"  {event['completed']:,}/{event['total']:,} brains ({percent:5.1f}%)"
-                f" | best fitness {event['best_fitness']:.3f}"
+                f" | best robust fitness {event['best_fitness']:.3f}"
                 f" | elapsed {_elapsed(event['elapsed_seconds'])}")
-        print("\r" + line.ljust(100), end="", flush=True)
+        print("\r" + line.ljust(110), end="", flush=True)
     elif phase == "generation_complete":
         print(
             f"\n  Completed in {_elapsed(event['elapsed_seconds'])}"
-            f" | best train return {event['best_train_return_pct']:.2f}%"
-            f" | drawdown {event['best_train_drawdown_pct']:.2f}%"
+            f" | mean fold return {event['mean_train_return_pct']:.2f}%"
+            f" | worst fold {event['worst_train_fold_return_pct']:.2f}%"
+            f" | worst DD {event['worst_fold_drawdown_pct']:.2f}%"
+            f" | profitable folds {event['profitable_folds']}"
             f" | unique genomes {event['unique_genomes']}"
             f" | species {event['species_count']}", flush=True
         )
         if event.get("checkpoint"):
             print(f"  Checkpoint saved: {event['checkpoint']}", flush=True)
+    elif phase == "validating":
+        line = (f"  Validation: {event['completed']}/{event['total']} unique candidates"
+                f" | best validation fitness {event['best_validation_fitness']:.3f}")
+        print("\r" + line.ljust(110), end="", flush=True)
 
 
 def main() -> None:
@@ -71,6 +81,8 @@ def main() -> None:
     parser.add_argument("--data", help="CSV with timestamp (optional), open, high, low, close, volume")
     parser.add_argument("--population", type=int, default=1000)
     parser.add_argument("--generations", type=int, default=20)
+    parser.add_argument("--training-folds", type=int, default=3,
+                        help="Disjoint chronological windows used to score each genome during evolution")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--cash", type=float, default=1000.0)
     parser.add_argument("--fee", type=float, default=.001)
@@ -90,13 +102,15 @@ def main() -> None:
 
     checkpoint_path = None if args.no_checkpoint else args.checkpoint
     print(f"Loaded {len(bars):,} candles | initial cash {args.cash:,.2f} USDT", flush=True)
-    print("Chronological split: 70% train / 15% validation / 15% untouched test", flush=True)
+    print("Chronological split: 70% training / 15% validation / 15% final diagnostic test", flush=True)
+    print(f"Training fitness: {args.training_folds} disjoint chronological windows", flush=True)
     print("Execution model: close signal -> next open fill | stop-first intrabar policy", flush=True)
     started = time.monotonic()
     try:
         result = evolve(
             bars, args.population, args.generations, args.seed, args.cash, args.fee, args.slippage,
             checkpoint_path=checkpoint_path, resume=args.resume, progress_callback=_progress,
+            training_folds=args.training_folds,
         )
     except KeyboardInterrupt:
         print("\nInterrupted. The last completed generation remains in the checkpoint.", file=sys.stderr, flush=True)
@@ -108,7 +122,18 @@ def main() -> None:
     print("\nEvolution complete", flush=True)
     print(json.dumps({
         "winner_validation": result["winner"]["validation"],
-        "winner_untouched_test": result["winner"]["test"],
+        "winner_final_test": result["winner"]["test"],
+        "training_summary": {
+            "fold_count": result["winner"]["train"]["fold_count"],
+            "profitable_folds": result["winner"]["train"]["profitable_folds"],
+            "mean_return_pct": result["winner"]["train"]["total_return_pct"],
+            "worst_fold_return_pct": result["winner"]["train"]["worst_fold_return_pct"],
+        },
+        "benchmarks": {
+            "validation_buy_and_hold_return_pct": result["benchmarks"]["validation"]["total_return_pct"],
+            "test_buy_and_hold_return_pct": result["benchmarks"]["test"]["total_return_pct"],
+        },
+        "candidate_count": result["candidate_count"],
         "bars": result["bars"],
         "elapsed": _elapsed(time.monotonic() - started),
         "json_report": str(json_path),

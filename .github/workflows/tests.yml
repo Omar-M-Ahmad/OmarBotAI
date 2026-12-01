@@ -17,3 +17,5 @@ jobs:
       - run: python -m pip install -e ".[dev]"
       - run: python -m compileall -q src tests
       - run: python -m pytest -q
+      - name: Run BTC Spot historical integration smoke test
+        run: omarbotai --data data/BTCUSDT_1h.csv --population 10 --generations 1 --no-checkpoint --out /tmp/omarbotai-ci-report

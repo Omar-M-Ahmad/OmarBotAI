@@ -192,3 +192,51 @@ def score(result: Result) -> float:
         return -100.0 + result.trades
     return (result.total_return_pct - 1.35 * result.max_drawdown_pct
             + min(max(result.sharpe_ratio, -2), 4) * 2.0 - max(0, 8 - result.trades) * 1.5)
+
+
+
+def buy_and_hold(
+    bars: list[Bar],
+    initial_cash: float = 1000.0,
+    fee_rate: float = .001,
+    slippage: float = .0005,
+) -> Result:
+    """Buy BTC at the first candle open and liquidate at the final close, including costs."""
+    if len(bars) < 2:
+        raise ValueError("Buy-and-hold benchmark requires at least two candles")
+    if initial_cash <= 0 or not (0 <= fee_rate < 1) or not (0 <= slippage < 1):
+        raise ValueError("Cash must be positive; fee and slippage must be in [0, 1)")
+
+    market = MarketArrays.from_bars(bars)
+    entry_fill = float(market.open[0]) * (1.0 + slippage)
+    entry_fee = initial_cash * fee_rate
+    quantity = (initial_cash - entry_fee) / entry_fill
+    exit_fill = float(market.close[-1]) * (1.0 - slippage)
+    proceeds = quantity * exit_fill
+    exit_fee = proceeds * fee_rate
+    final_equity = proceeds - exit_fee
+
+    # Mark each candle at estimated liquidation value, including exit slippage and fees.
+    marked_equity = quantity * market.close * (1.0 - slippage) * (1.0 - fee_rate)
+    equity_curve = np.concatenate(([float(initial_cash)], marked_equity))
+    peaks = np.maximum.accumulate(np.maximum(equity_curve, initial_cash))
+    drawdowns = np.divide(peaks - equity_curve, peaks, out=np.zeros_like(peaks), where=peaks > 0)
+    max_drawdown = float(np.max(drawdowns))
+    returns = np.divide(np.diff(equity_curve), equity_curve[:-1], out=np.zeros(len(equity_curve) - 1),
+                        where=equity_curve[:-1] > 0)
+    volatility = float(np.std(returns, ddof=1)) if len(returns) > 1 else 0.0
+    sharpe = float(np.mean(returns) / volatility * sqrt(365 * 24)) if volatility > 1e-12 else 0.0
+
+    return Result(
+        initial_cash=float(initial_cash),
+        final_equity=float(final_equity),
+        total_return_pct=(final_equity / initial_cash - 1.0) * 100.0,
+        max_drawdown_pct=max_drawdown * 100.0,
+        sharpe_ratio=sharpe,
+        trades=1,
+        wins=int(final_equity > initial_cash),
+        win_rate_pct=100.0 if final_equity > initial_cash else 0.0,
+        fees_paid=entry_fee + exit_fee,
+        exposure_pct=100.0,
+        fitness=0.0,
+    )
