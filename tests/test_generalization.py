@@ -82,7 +82,7 @@ def test_generalization_writes_json_and_html_reports(tmp_path):
         f"{bar.timestamp},{bar.open},{bar.high},{bar.low},{bar.close},{bar.volume}"
         for bar in target_bars
     )
-    target_csv.write_text("\\n".join(rows) + "\\n", encoding="utf-8")
+    target_csv.write_text("\n".join(rows) + "\n", encoding="utf-8")
 
     result, json_path, html_path = run_generalization(
         source_report, [("ETHUSDT_1h", target_csv)], tmp_path / "out",
