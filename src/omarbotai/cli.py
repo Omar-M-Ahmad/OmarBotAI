@@ -106,7 +106,7 @@ def main() -> None:
     parser.add_argument("--out", default="reports")
     parser.add_argument("--checkpoint", default="reports/evolution_checkpoint.json")
     parser.add_argument("--memory", default="reports/behavior_memory.json",
-                        help="Persistent behavioural outcome memory shared across fresh experiments")
+                        help="Base path for persistent memory; separate scoped files are created per dataset and cost model")
     parser.add_argument("--resume", action="store_true", help="Resume from checkpoint using identical data and settings")
     parser.add_argument("--no-checkpoint", action="store_true", help="Disable generation checkpoints")
     parser.add_argument("--demo-data", action="store_true", help="Synthetic data smoke test only")
