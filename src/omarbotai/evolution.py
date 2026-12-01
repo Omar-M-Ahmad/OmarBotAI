@@ -17,7 +17,7 @@ from .genetics import Genome, crossover, genome_signature, mutate, species_signa
 from .market import Bar, build_features, features_to_arrays
 
 ProgressCallback = Callable[[dict], None]
-CHECKPOINT_VERSION = 3
+CHECKPOINT_VERSION = 4
 DEFAULT_FINALIST_COUNT = 25
 
 

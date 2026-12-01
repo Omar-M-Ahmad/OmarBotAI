@@ -30,7 +30,17 @@ A generation checkpoint is atomically saved to reports/evolution_checkpoint.json
 
     omarbotai --data data/BTCUSDT_1h.csv --population 1000 --generations 20 --resume
 
-The checkpoint validates a SHA-256 fingerprint of all candles and the full experiment configuration. Resume is rejected if either differs. Checkpoints from earlier evolution versions are intentionally incompatible; start a fresh run after upgrading. The \`--no-checkpoint\` option disables checkpoint creation; \`--checkpoint PATH\` chooses another checkpoint file.
+The checkpoint validates a SHA-256 fingerprint of all candles and the full experiment configuration. Resume is rejected if either differs. Checkpoints from earlier evolution or genetic-operator versions are intentionally incompatible; start a fresh run after upgrading. The \`--no-checkpoint\` option disables checkpoint creation; \`--checkpoint PATH\` chooses another checkpoint file.
+
+
+## Genetic programming
+
+- Entry and exit logic are expression trees built from OHLCV-derived features, arithmetic expressions and boolean conditions.
+- Mutation edits a selected node or replaces a selected subtree while preserving its numeric/boolean type. It does not routinely discard the complete entry or exit program.
+- Crossover swaps compatible typed subtrees between parents and blends risk genes, allowing children to inherit partial logic from both parents.
+- Tree growth is bounded to 8 levels and 127 nodes to limit code bloat and excessive evaluation cost.
+- Risk genes mutate independently so useful stop, target, holding-time and risk settings can survive.
+- The expression trees remain original program logic; this is not a catalogue of fixed trading strategies or a conventional indicator selector.
 
 ## Candidate acceptance gates
 

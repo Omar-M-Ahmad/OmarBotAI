@@ -97,3 +97,19 @@ def test_interrupted_run_resumes_deterministically(tmp_path):
         assert {key: value for key, value in resumed_generation.items() if key != "elapsed_seconds"} == {
             key: value for key, value in baseline_generation.items() if key != "elapsed_seconds"
         }
+
+
+def test_rejected_candidate_does_not_evaluate_final_diagnostic_period(tmp_path):
+    bars = _bars(600)
+    events = []
+    result = evolve(
+        bars, population_size=10, generations=1, seed=17,
+        checkpoint_path=tmp_path / "rejected.json", progress_callback=events.append,
+        min_validation_trades=1000,
+    )
+    assert result["selection"]["accepted"] is False
+    assert result["winner"]["test"] is None
+    assert "test" not in result["benchmarks"]
+    decision = [event for event in events if event["phase"] == "selection_decision"]
+    assert len(decision) == 1
+    assert decision[0]["accepted"] is False
