@@ -7,7 +7,7 @@
 ## What exists in v0.1
 
 - Genome-based entry and exit programs, risk genes, lineage tracking, mutation, and crossover.
-- A population evolution loop with elitism and tournament selection.
+- A population evolution loop with elitism, tournament selection, and coarse genetic-species preservation to reduce premature convergence.
 - Raw-price/volume features (returns, candle anatomy, path efficiency, range compression/expansion, relative volume pressure, rolling extremes, and time encoding). No conventional technical indicators are used.
 - Long-only spot simulation with fee and slippage assumptions and conservative stop-first intrabar handling.
 - Chronological 70/30 train/validation split; finalists are ranked on validation only after evolution.
@@ -56,7 +56,7 @@ Reports are written to `reports/evolution_results.json` and `reports/evolution_r
 
 ## Roadmap
 
-- [ ] Species/niching and explicit genetic-diversity constraints.
+- [ ] Stronger behavioral niching and explicit diversity constraints across market regimes.
 - [ ] Multi-symbol and multi-timeframe evaluation.
 - [ ] Nested walk-forward and untouched holdout protocol.
 - [ ] Trade-level causal explanations and failure-memory dataset.
