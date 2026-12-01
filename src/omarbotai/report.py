@@ -111,6 +111,8 @@ def write_report(result: dict, out_dir: str = "reports") -> tuple[Path, Path]:
         f'{memory.get("total_observations", 0)} observations · '
         f'{memory.get("profitable_observations", 0)} profitable-pattern observations · '
         f'{memory.get("failed_observations", 0)} failed-pattern observations.</p>'
+        f'<p class="note">Memory scope: <code>{html.escape(str(memory.get("scope_id") or "disabled"))}</code> · '
+        f'store: <code>{html.escape(str(memory.get("path") or "disabled"))}</code></p>'
     )
     warning = html.escape(result["warning"])
     protocol = html.escape(result["selection_protocol"])
