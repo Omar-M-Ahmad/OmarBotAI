@@ -18,7 +18,7 @@ def _fingerprint(bars: list[Bar]) -> str:
         row = "|".join((bar.timestamp, format(bar.open, ".17g"), format(bar.high, ".17g"),
                         format(bar.low, ".17g"), format(bar.close, ".17g"), format(bar.volume, ".17g")))
         digest.update(row.encode("utf-8"))
-        digest.update(b"\\n")
+        digest.update(b"\n")
     return digest.hexdigest()
 
 
