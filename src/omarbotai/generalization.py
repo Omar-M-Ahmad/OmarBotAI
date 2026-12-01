@@ -22,6 +22,26 @@ def _fingerprint(bars: list[Bar]) -> str:
     return digest.hexdigest()
 
 
+def _parse_utc_timestamp(value: str) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _calendar_overlap(source_data: dict, target_bars: list[Bar]) -> bool | None:
+    source_start = _parse_utc_timestamp(source_data.get("first_timestamp"))
+    source_end = _parse_utc_timestamp(source_data.get("last_timestamp"))
+    target_start = _parse_utc_timestamp(target_bars[0].timestamp)
+    target_end = _parse_utc_timestamp(target_bars[-1].timestamp)
+    if None in (source_start, source_end, target_start, target_end):
+        return None
+    return max(source_start, target_start) <= min(source_end, target_end)
+
+
 def evaluate_transfer(
     source_result: dict,
     target_bars: list[Bar],
@@ -62,6 +82,11 @@ def evaluate_transfer(
     benchmark = asdict(buy_and_hold(target_bars, cash, fee_rate, slip))
     return {
         "label": target_label.strip(),
+        "calendar_period_overlap_with_source": _calendar_overlap(source_result["data"], target_bars),
+        "source_period": {
+            "first_timestamp": source_result["data"].get("first_timestamp"),
+            "last_timestamp": source_result["data"].get("last_timestamp"),
+        },
         "data": {
             "sha256": target_hash,
             "bars": len(target_bars),
@@ -111,7 +136,9 @@ def run_generalization(
         "targets": evaluations,
         "warning": (
             "Transfer results are out-of-domain historical diagnostics, not proof of future profitability. "
-            "Markets and timeframes may have different liquidity, fee tiers, and execution conditions. "
+            "A different dataset fingerprint does not guarantee statistical independence; cross-timeframe datasets "
+            "may cover overlapping calendar periods. Calendar overlap is reported explicitly. Markets and timeframes "
+            "may also have different liquidity, fee tiers, and execution conditions. "
             "Do not tune the genome on these target results and then describe the same targets as unseen."
         ),
     }
@@ -133,6 +160,7 @@ def run_generalization(
             f"<td>{strategy['total_return_pct']:.2f}%</td>"
             f"<td>{benchmark['total_return_pct']:.2f}%</td>"
             f"<td>{item['excess_return_pct']:+.2f}%</td>"
+            f"<td>{'yes' if item['calendar_period_overlap_with_source'] is True else 'no' if item['calendar_period_overlap_with_source'] is False else 'unknown'}</td>"
             f"<td>{strategy['max_drawdown_pct']:.2f}%</td>"
             f"<td>{strategy['sharpe_ratio']:.2f}</td>"
             f"<td>{strategy['trades']}</td>"
@@ -154,7 +182,7 @@ td,th{{padding:11px;border-bottom:1px solid #263a56;text-align:left;white-space:
 <p class="note">Source data SHA-256: <code>{html.escape(result["source"]["data_sha256"])}</code></p>
 <p class="note">The source candidate passed its own acceptance gates before transfer evaluation.</p></section>
 <section><h2>Cross-market and cross-timeframe results</h2><div style="overflow-x:auto"><table>
-<thead><tr><th>Target</th><th>Candles</th><th>Frozen strategy</th><th>Buy &amp; hold</th><th>Excess return</th><th>Max DD</th><th>Sharpe</th><th>Trades</th></tr></thead>
+<thead><tr><th>Target</th><th>Candles</th><th>Frozen strategy</th><th>Buy &amp; hold</th><th>Excess return</th><th>Calendar overlap</th><th>Max DD</th><th>Sharpe</th><th>Trades</th></tr></thead>
 <tbody>{"".join(rows)}</tbody></table></div></section>
 <section><h2>Interpretation limits</h2><p class="note">{warning}</p></section>
 </main></body></html>"""
