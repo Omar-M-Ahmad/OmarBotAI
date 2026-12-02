@@ -1,0 +1,57 @@
+name: Python quality
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: python-quality-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Python ${{ matrix.python-version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: |
+            pyproject.toml
+            uv.lock
+      - name: Resolve and install dependencies
+        run: |
+          if [ -f uv.lock ]; then
+            uv sync --locked --all-extras
+          else
+            uv lock
+            uv sync --locked --all-extras
+          fi
+      - name: Ruff lint
+        run: uv run ruff check src tests
+      - name: Pyright
+        run: uv run pyright src
+      - name: Tests and branch coverage
+        run: uv run pytest -n auto --cov=omarbotai --cov-branch --cov-report=term-missing --cov-report=xml
+      - name: Bandit security scan
+        run: uv run bandit -r src -c pyproject.toml -ll
+      - name: Upload coverage
+        if: matrix.python-version == '3.12'
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-coverage
+          path: coverage.xml
+          if-no-files-found: error
