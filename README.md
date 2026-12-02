@@ -139,6 +139,6 @@ This command evaluates transfer of an already selected genome; it does not yet e
 
 The current backtester already uses NumPy arrays and vectorized expression evaluation. No Polars, DuckDB, Parquet, Numba or Optuna dependency is added until profiling identifies a concrete bottleneck and a benchmark demonstrates a measurable benefit without changing trade-level results. The current benchmark harness is:
 
-    uv run python scripts/benchmark_backtest.py --candles 43823 --repeats 5
+    uv run python scripts/benchmark_backtest.py --data data/BTCUSDT_1h.csv --repeats 5
 
 Record the JSON output before and after any optimization, and require numerical equivalence of final equity and trade metrics. The benchmark is a measurement tool, not evidence of a speedup until it has actually been run.
