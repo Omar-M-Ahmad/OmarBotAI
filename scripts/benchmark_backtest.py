@@ -18,7 +18,7 @@ import numpy as np
 
 from omarbotai.backtest import run_backtest
 from omarbotai.genetics import Genome, Node
-from omarbotai.market import Bar, build_features
+from omarbotai.market import Bar, build_features, load_csv
 
 
 def make_bars(count: int, seed: int = 42) -> list[Bar]:
@@ -38,13 +38,14 @@ def make_bars(count: int, seed: int = 42) -> list[Bar]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data", help="Optional historical OHLCV CSV; otherwise use deterministic synthetic candles")
     parser.add_argument("--candles", type=int, default=10_000)
     parser.add_argument("--repeats", type=int, default=5)
     args = parser.parse_args()
     if args.candles < 300 or args.repeats < 1:
         parser.error("--candles must be >=300 and --repeats must be >=1")
 
-    bars = make_bars(args.candles)
+    bars = load_csv(args.data) if args.data else make_bars(args.candles)
     features = build_features(bars)
     genome = Genome(
         Node("gt", children=(Node("feature", "ret_1"), Node("const", 0.001))),
@@ -65,7 +66,8 @@ def main() -> None:
     median_seconds = statistics.median(samples)
     payload = {
         "benchmark": "numpy_backtest",
-        "candles": args.candles,
+        "candles": len(bars),
+        "data_source": args.data or "deterministic_synthetic",
         "repeats": args.repeats,
         "warmup_final_equity": warmup.final_equity,
         "median_seconds": median_seconds,
