@@ -4,11 +4,18 @@
 
 ## Install
 
-    python -m venv .venv
-    .venv\Scripts\Activate.ps1
-    python -m pip install -e ".[dev]"
+Install the development toolchain with uv (PowerShell and Unix shells):
 
-NumPy is installed as a runtime dependency for vectorized strategy evaluation and backtesting.
+    uv lock
+    uv sync --all-extras
+
+Activate the environment when needed:
+
+    .venv\Scripts\Activate.ps1
+
+The runtime dependency remains NumPy. The optional `dev` extra contains the test, lint, type-check, security and pre-commit tools. Commit the generated `uv.lock` file so local and CI installs resolve the same dependency versions.
+
+NumPy is used for vectorized strategy evaluation and backtesting.
 
 ## Download historical Binance Spot data
 
@@ -118,3 +125,20 @@ Important controls:
 - A positive result on one target is not proof of generalization to all markets, future periods, or live execution. Do not tune against a target and continue calling that same target unseen.
 
 This command evaluates transfer of an already selected genome; it does not yet evolve a single genome jointly across multiple markets. Multi-market co-evolution should only be considered after transfer results establish a repeatable baseline.
+
+## Engineering quality
+
+- **uv** manages the environment and reproducible dependency lock; **Ruff** handles linting and formatting; **Pyright** checks source types.
+- **Pytest + Hypothesis** cover deterministic examples and generated numerical edge cases. **pytest-xdist** parallelizes the suite and **Coverage.py** reports line and branch coverage.
+- **Bandit** scans source for common security issues. **Pre-commit** runs Ruff and repository hygiene hooks before commits.
+- GitHub Actions runs the quality pipeline on pushes and pull requests for Python 3.10–3.12. Dependabot checks uv dependencies and GitHub Actions weekly.
+- Run locally with `uv run pytest -n auto --cov=omarbotai --cov-branch`, `uv run ruff check src tests`, `uv run pyright src`, and `uv run bandit -r src -c pyproject.toml -ll`.
+- Install hooks with `uv run pre-commit install`; run all hooks with `uv run pre-commit run --all-files`.
+
+### Performance policy
+
+The current backtester already uses NumPy arrays and vectorized expression evaluation. No Polars, DuckDB, Parquet, Numba or Optuna dependency is added until profiling identifies a concrete bottleneck and a benchmark demonstrates a measurable benefit without changing trade-level results. The current benchmark harness is:
+
+    uv run python scripts/benchmark_backtest.py --candles 43823 --repeats 5
+
+Record the JSON output before and after any optimization, and require numerical equivalence of final equity and trade metrics. The benchmark is a measurement tool, not evidence of a speedup until it has actually been run.
