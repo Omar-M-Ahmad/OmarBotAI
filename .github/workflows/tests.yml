@@ -20,7 +20,7 @@ jobs:
       - name: Run BTC Spot historical integration smoke test
         run: omarbotai --data data/BTCUSDT_1h.csv --population 100 --generations 2 --no-checkpoint --memory /tmp/omarbotai-ci-memory.json --out /tmp/omarbotai-ci-report
       - name: Upload historical experiment reports
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: omarbotai-historical-smoke-report
           path: /tmp/omarbotai-ci-report/
