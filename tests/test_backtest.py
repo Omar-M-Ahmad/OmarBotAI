@@ -157,7 +157,7 @@ def test_stop_gap_fills_at_worse_open_not_stop_price():
         .10, .30, 3, .01,
     )
     result = run_backtest(bars, features, genome, initial_cash=1000, fee_rate=.001, slippage=.0005)
-    expected = 1000 - 100 + ((100 - .1) / 100) * 80 * (1 - .0005) * (1 - .001)
+    expected = 1000 - 100 + ((100 - .1) / (100 * (1 + .0005))) * 80 * (1 - .0005) * (1 - .001)
     assert result.trades == 1
     assert result.wins == 0
     assert abs(result.final_equity - expected) < 1e-8
