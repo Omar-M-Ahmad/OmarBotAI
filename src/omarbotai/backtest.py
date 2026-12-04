@@ -197,8 +197,13 @@ def run_backtest(
         exposure_bars += event_index - entry_index + 1
 
         # Mark to market until the event candle closes; the account is cash thereafter.
+        # Mark positions at net liquidation value, not gross market value.
+        # This keeps unrealized equity, drawdown, and Sharpe consistent with
+        # the slippage and exit-fee assumptions used by actual sell fills.
         equity_curve[entry_index:event_index + 1] = (
-            cash_before_trade - spend + quantity * market.close[entry_index:event_index + 1]
+            cash_before_trade - spend
+            + quantity * market.close[entry_index:event_index + 1]
+            * (1.0 - slippage) * (1.0 - fee_rate)
         )
         equity_curve[exit_index:] = cash
         # A signal on the candle with an intrabar exit may act at that candle's close.
