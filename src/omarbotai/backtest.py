@@ -70,10 +70,41 @@ def run_backtest(
         raise ValueError("Backtest requires at least one candle")
 
     market = market or MarketArrays.from_bars(bars)
-    feature_arrays = _as_feature_arrays(features)
     count = len(bars)
-    if len(market.close) != count or any(len(values) != count for values in feature_arrays.values()):
-        raise ValueError("Bars and feature arrays must have equal lengths")
+    market_values: dict[str, np.ndarray] = {}
+    for name in ("open", "high", "low", "close"):
+        values = np.asarray(getattr(market, name), dtype=np.float64)
+        if values.ndim != 1:
+            raise ValueError(f"Market {name} prices must be one-dimensional")
+        if len(values) != count:
+            raise ValueError(f"Market {name} prices must match the number of bars")
+        if not np.all(np.isfinite(values)):
+            raise ValueError(f"Market {name} prices must contain only finite values")
+        market_values[name] = values
+
+    market = MarketArrays(**market_values)
+    if any(np.any(values <= 0) for name, values in market_values.items()):
+        raise ValueError("OHLC prices must be strictly positive")
+    if np.any(market.high < np.maximum.reduce((market.open, market.close, market.low))):
+        raise ValueError("Each candle high must be at least its open, close, and low")
+    if np.any(market.low > np.minimum.reduce((market.open, market.close, market.high))):
+        raise ValueError("Each candle low must be at most its open, close, and high")
+
+    feature_arrays = _as_feature_arrays(features)
+    for name, values in feature_arrays.items():
+        array = np.asarray(values)
+        if array.ndim != 1 or len(array) != count:
+            raise ValueError(f"Feature {name!r} must be a one-dimensional array matching the bars")
+        if not np.all(np.isfinite(array)):
+            raise ValueError(f"Feature {name!r} must contain only finite values")
+
+    genome_values = (genome.stop_loss, genome.take_profit, genome.risk_fraction)
+    if not all(np.isfinite(value) for value in genome_values):
+        raise ValueError("Genome risk parameters must be finite")
+    if not (0 < genome.stop_loss < 1 and 0 < genome.take_profit < 1):
+        raise ValueError("Genome stop-loss and take-profit must be in (0, 1)")
+    if not (0 < genome.risk_fraction <= 1) or genome.max_hold < 1:
+        raise ValueError("Genome risk fraction must be in (0, 1] and max_hold must be positive")
 
     entry_signals = np.broadcast_to(
         np.asarray(genome.entry.evaluate_array(feature_arrays), dtype=bool), (count,)
