@@ -71,7 +71,7 @@ def main() -> None:
         "repeats": args.repeats,
         "warmup_final_equity": warmup.final_equity,
         "median_seconds": median_seconds,
-        "candles_per_second": args.candles / median_seconds if median_seconds else None,
+        "candles_per_second": len(bars) / median_seconds if median_seconds else None,
         "min_seconds": min(samples),
         "max_seconds": max(samples),
         "final_equity_min": min(results),

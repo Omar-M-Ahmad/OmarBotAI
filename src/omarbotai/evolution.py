@@ -306,7 +306,7 @@ def _behavior_diversity(ranked: list[tuple]) -> float:
 
 
 def _benchmark_summary(
-    windows: list[tuple[int, int, list[Bar], dict, MarketArrays]],
+    windows: list[tuple[int, int, list[Bar], dict, MarketArrays, str]],
     validation: list[Bar],
     cash: float,
     fee: float,

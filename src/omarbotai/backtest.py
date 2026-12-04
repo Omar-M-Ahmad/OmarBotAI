@@ -75,8 +75,12 @@ def run_backtest(
     if len(market.close) != count or any(len(values) != count for values in feature_arrays.values()):
         raise ValueError("Bars and feature arrays must have equal lengths")
 
-    entry_signals = np.asarray(genome.entry.evaluate_array(feature_arrays), dtype=bool)
-    exit_signals = np.asarray(genome.exit.evaluate_array(feature_arrays), dtype=bool)
+    entry_signals = np.broadcast_to(
+        np.asarray(genome.entry.evaluate_array(feature_arrays), dtype=bool), (count,)
+    )
+    exit_signals = np.broadcast_to(
+        np.asarray(genome.exit.evaluate_array(feature_arrays), dtype=bool), (count,)
+    )
     entry_indices = np.flatnonzero(entry_signals[:-1])  # Last candle has no next open to execute at.
 
     cash = float(initial_cash)

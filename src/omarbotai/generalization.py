@@ -23,9 +23,11 @@ def _fingerprint(bars: list[Bar]) -> str:
     return digest.hexdigest()
 
 
-def _parse_utc_timestamp(value: str) -> datetime | None:
+def _parse_utc_timestamp(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
     try:
-        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except (TypeError, ValueError):
         return None
     if parsed.tzinfo is None:
@@ -38,7 +40,12 @@ def _calendar_overlap(source_data: dict, target_bars: list[Bar]) -> bool | None:
     source_end = _parse_utc_timestamp(source_data.get("last_timestamp"))
     target_start = _parse_utc_timestamp(target_bars[0].timestamp)
     target_end = _parse_utc_timestamp(target_bars[-1].timestamp)
-    if None in (source_start, source_end, target_start, target_end):
+    if (
+        source_start is None
+        or source_end is None
+        or target_start is None
+        or target_end is None
+    ):
         return None
     return max(source_start, target_start) <= min(source_end, target_end)
 
