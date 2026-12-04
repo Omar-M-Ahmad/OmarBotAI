@@ -6,12 +6,15 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
       - run: python -m pip install -e ".[dev]"
@@ -20,7 +23,7 @@ jobs:
       - name: Run BTC Spot historical integration smoke test
         run: omarbotai --data data/BTCUSDT_1h.csv --population 100 --generations 2 --no-checkpoint --memory /tmp/omarbotai-ci-memory.json --out /tmp/omarbotai-ci-report
       - name: Upload historical experiment reports
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: omarbotai-historical-smoke-report
           path: /tmp/omarbotai-ci-report/
