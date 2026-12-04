@@ -126,7 +126,7 @@ def test_write_report_escapes_untrusted_text_and_marks_rejection(tmp_path):
     assert "REJECTED" in page
     assert "Final diagnostic period withheld" in page
     assert "&lt;unseen data is diagnostic only&gt;" in page
-    assert "&lt;<Validation return was not positive>&gt;" in page
+    assert "&lt;Validation return was not positive&gt;" in page
     assert "<unseen data is diagnostic only>" not in page
 
 
