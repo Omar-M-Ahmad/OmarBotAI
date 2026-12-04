@@ -195,3 +195,41 @@ def test_final_open_position_is_liquidated_at_last_close():
     result = run_backtest(bars, features, genome, initial_cash=1000, fee_rate=0, slippage=0)
     assert result.trades == 1
     assert result.final_equity == 1010.0
+
+
+
+def test_drawdown_marks_open_positions_at_net_liquidation_value():
+    bars = [
+        Bar("0", 100, 101, 99, 100, 10),
+        Bar("1", 100, 111, 99, 110, 10),
+        Bar("2", 110, 111, 109, 110, 10),
+        Bar("3", 100, 101, 99, 100, 10),
+    ]
+    features = [
+        {"trigger": 1.0}, {"trigger": 0.0},
+        {"trigger": 0.0}, {"trigger": 0.0},
+    ]
+    genome = Genome(
+        Node("gt", children=(Node("feature", "trigger"), Node("const", .5))),
+        Node("gt", children=(Node("feature", "trigger"), Node("const", 10))),
+        .50, .80, 5, .01,
+    )
+    fee_rate = .001
+    slippage = .0005
+    result = run_backtest(
+        bars, features, genome, initial_cash=1000,
+        fee_rate=fee_rate, slippage=slippage,
+    )
+
+    spend = 1000 * .01 / .50
+    entry_fee = spend * fee_rate
+    entry_fill = 100 * (1 + slippage)
+    quantity = (spend - entry_fee) / entry_fill
+    free_cash = 1000 - spend
+    net_mark_at_peak = free_cash + quantity * 110 * (1 - slippage) * (1 - fee_rate)
+    final_equity = free_cash + quantity * 100 * (1 - slippage) * (1 - fee_rate)
+    expected_drawdown = (net_mark_at_peak - final_equity) / net_mark_at_peak * 100
+
+    assert result.trades == 1
+    assert abs(result.final_equity - final_equity) < 1e-8
+    assert abs(result.max_drawdown_pct - expected_drawdown) < 1e-8
