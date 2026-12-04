@@ -1,8 +1,17 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.ruff_cache/
+.hypothesis/
+.coverage
+.coverage.*
+coverage.xml
 .venv/
 venv/
 *.egg-info/
+
+# Generated evolutionary state; keep reproducible reports, not transient memory.
 reports/evolution_checkpoint.json
 reports/evolution_checkpoint.json.tmp
+reports/behavior_memory.json
+reports/behavior_memory.*.json
