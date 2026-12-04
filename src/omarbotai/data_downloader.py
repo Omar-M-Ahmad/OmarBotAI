@@ -66,7 +66,10 @@ def parse_kline_zip(payload: bytes) -> list[tuple[int, str, str, str, str, str, 
                     raise ValueError(f"Invalid OHLCV values on row {line_number}")
                 if high < max(op, low, close) or low > min(op, high, close):
                     raise ValueError(f"Invalid OHLC bounds on row {line_number}")
-                rows[open_time] = (open_time, _timestamp_to_iso(row[0]), *values)
+                rows[open_time] = (
+                    open_time, _timestamp_to_iso(row[0]),
+                    values[0], values[1], values[2], values[3], values[4],
+                )
     return [rows[key] for key in sorted(rows)]
 
 
