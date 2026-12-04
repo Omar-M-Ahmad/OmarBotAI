@@ -88,3 +88,56 @@ def test_buy_and_hold_benchmark_includes_entry_exit_costs():
     assert result.fees_paid > 0
     assert 0 < result.total_return_pct < 21.0
     assert 0 <= result.max_drawdown_pct <= 100
+
+
+
+def test_rejects_market_arrays_with_wrong_length():
+    import numpy as np
+    import pytest
+    from omarbotai.backtest import MarketArrays
+
+    bars = [Bar("0", 100, 101, 99, 100, 10), Bar("1", 100, 101, 99, 100, 10)]
+    genome = Genome(
+        Node("gt", children=(Node("feature", "trigger"), Node("const", .5))),
+        Node("gt", children=(Node("feature", "trigger"), Node("const", 10))),
+        .02, .04, 2, .1,
+    )
+    market = MarketArrays(
+        np.array([100.0, 100.0]), np.array([101.0, 101.0]),
+        np.array([99.0]), np.array([100.0, 100.0]),
+    )
+    with pytest.raises(ValueError, match="low prices must match"):
+        run_backtest(bars, {"trigger": np.zeros(2)}, genome, market=market)
+
+
+def test_rejects_inconsistent_ohlc_candles():
+    import pytest
+    from omarbotai.backtest import MarketArrays
+    import numpy as np
+
+    bars = [Bar("0", 100, 101, 99, 100, 10)]
+    genome = Genome(
+        Node("gt", children=(Node("feature", "trigger"), Node("const", .5))),
+        Node("gt", children=(Node("feature", "trigger"), Node("const", 10))),
+        .02, .04, 2, .1,
+    )
+    market = MarketArrays(
+        np.array([100.0]), np.array([98.0]),
+        np.array([99.0]), np.array([100.0]),
+    )
+    with pytest.raises(ValueError, match="candle high"):
+        run_backtest(bars, {"trigger": np.zeros(1)}, genome, market=market)
+
+
+def test_rejects_non_finite_feature_values():
+    import numpy as np
+    import pytest
+
+    bars = [Bar("0", 100, 101, 99, 100, 10)]
+    genome = Genome(
+        Node("gt", children=(Node("feature", "trigger"), Node("const", .5))),
+        Node("gt", children=(Node("feature", "trigger"), Node("const", 10))),
+        .02, .04, 2, .1,
+    )
+    with pytest.raises(ValueError, match="finite values"):
+        run_backtest(bars, {"trigger": np.array([np.nan])}, genome)
