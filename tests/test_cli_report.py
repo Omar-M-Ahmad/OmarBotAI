@@ -14,6 +14,16 @@ def _report_result():
         "fitness": -8.0,
     }
     return {
+        "selection": {
+            "accepted": False,
+            "rejection_reasons": ["Validation return was not positive"],
+            "criteria": {
+                "min_validation_trades": 8,
+                "min_profitable_folds": 2,
+                "min_validation_return_pct": 0.0,
+                "max_validation_drawdown_pct": 20.0,
+            },
+        },
         "winner": {
             "selection": {
                 "accepted": False,
