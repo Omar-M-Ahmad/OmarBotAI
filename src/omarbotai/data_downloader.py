@@ -13,10 +13,12 @@ import zipfile
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Iterable
+from urllib.parse import urlsplit
 
 BASE_URL = "https://data.binance.vision/data/spot"
 CSV_FIELDS = ("timestamp", "open", "high", "low", "close", "volume")
 KLINE_COLUMNS = 12
+ALLOWED_DOWNLOAD_HOST = "data.binance.vision"
 
 
 def _month_days(year: int, month: int) -> int:
@@ -73,13 +75,28 @@ def parse_kline_zip(payload: bytes) -> list[tuple[int, str, str, str, str, str, 
     return [rows[key] for key in sorted(rows)]
 
 
+def _validate_download_url(url: str) -> None:
+    """Reject non-HTTPS URLs and hosts other than Binance's public archive host."""
+    parsed = urlsplit(url)
+    if (
+        parsed.scheme != "https"
+        or parsed.hostname != ALLOWED_DOWNLOAD_HOST
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.port not in (None, 443)
+    ):
+        raise ValueError("Download URL must use HTTPS on data.binance.vision")
+
+
 def _download_zip(url: str, timeout: int = 180, retries: int = 5) -> bytes | None:
     """Download one archive with a generous timeout and exponential-backoff retries."""
+    _validate_download_url(url)
     request = urllib.request.Request(url, headers={"User-Agent": "OmarBotAI/0.2"})
     last_error: Exception | None = None
     for attempt in range(retries + 1):
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            # The strict host/scheme allowlist above makes this archive fetch intentional.
+            with urllib.request.urlopen(request, timeout=timeout) as response:  # nosec B310
                 return response.read()
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
