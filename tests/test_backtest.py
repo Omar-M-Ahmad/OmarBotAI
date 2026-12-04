@@ -154,7 +154,7 @@ def test_stop_gap_fills_at_worse_open_not_stop_price():
     genome = Genome(
         Node("gt", children=(Node("feature", "trigger"), Node("const", .5))),
         Node("gt", children=(Node("feature", "trigger"), Node("const", 10))),
-        .10, .30, 3, .10,
+        .10, .30, 3, .01,
     )
     result = run_backtest(bars, features, genome, initial_cash=1000, fee_rate=.001, slippage=.0005)
     expected = 1000 - 100 + ((100 - .1) / 100) * 80 * (1 - .0005) * (1 - .001)
@@ -173,7 +173,7 @@ def test_max_hold_exit_executes_at_next_bar_open():
     genome = Genome(
         Node("gt", children=(Node("feature", "trigger"), Node("const", .5))),
         Node("gt", children=(Node("feature", "trigger"), Node("const", 10))),
-        .10, .30, 1, .10,
+        .10, .30, 1, .01,
     )
     result = run_backtest(bars, features, genome, initial_cash=1000, fee_rate=0, slippage=0)
     assert result.trades == 1
@@ -190,7 +190,7 @@ def test_final_open_position_is_liquidated_at_last_close():
     genome = Genome(
         Node("gt", children=(Node("feature", "trigger"), Node("const", .5))),
         Node("gt", children=(Node("feature", "trigger"), Node("const", 10))),
-        .10, .30, 5, .10,
+        .10, .30, 5, .01,
     )
     result = run_backtest(bars, features, genome, initial_cash=1000, fee_rate=0, slippage=0)
     assert result.trades == 1
