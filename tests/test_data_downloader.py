@@ -2,6 +2,9 @@ import csv
 import io
 import zipfile
 from datetime import datetime, timezone
+from unittest.mock import patch
+
+import pytest
 
 from omarbotai.data_downloader import parse_kline_zip
 
@@ -39,9 +42,32 @@ def test_parse_spot_zip_deduplicates_open_times():
     assert len(parsed) == 1
 
 
-def test_download_zip_retries_after_timeout():
-    from unittest.mock import patch
+def test_download_zip_rejects_non_binance_hosts_before_network_access():
+    import omarbotai.data_downloader as downloader
 
+    with patch.object(downloader.urllib.request, "urlopen") as urlopen:
+        with pytest.raises(ValueError, match="data.binance.vision"):
+            downloader._download_zip("https://example.invalid/archive.zip")
+        urlopen.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://data.binance.vision/archive.zip",
+        "https://data.binance.vision.evil.example/archive.zip",
+        "https://user@data.binance.vision/archive.zip",
+        "https://data.binance.vision:444/archive.zip",
+    ],
+)
+def test_download_zip_rejects_unsafe_url_variants(url):
+    import omarbotai.data_downloader as downloader
+
+    with pytest.raises(ValueError, match="HTTPS on data.binance.vision"):
+        downloader._download_zip(url)
+
+
+def test_download_zip_retries_after_timeout():
     import omarbotai.data_downloader as downloader
 
     payload = b"small test archive"
@@ -54,5 +80,5 @@ def test_download_zip_retries_after_timeout():
         patch.object(downloader.time, "sleep"),
     ):
         assert downloader._download_zip(
-            "https://example.invalid/archive.zip", timeout=1, retries=1
+            "https://data.binance.vision/archive.zip", timeout=1, retries=1
         ) == payload
