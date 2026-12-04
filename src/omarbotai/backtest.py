@@ -64,6 +64,8 @@ def run_backtest(
     worse opening price. Signal/time exits execute at the next open; final positions
     are liquidated at the last close. Entry and exit fees both affect win/loss counts.
     """
+    if not all(np.isfinite(value) for value in (initial_cash, fee_rate, slippage)):
+        raise ValueError("Cash, fee, and slippage must be finite")
     if initial_cash <= 0 or not (0 <= fee_rate < 1) or not (0 <= slippage < 1):
         raise ValueError("Cash must be positive; fee and slippage must be in [0, 1)")
     if not bars:
@@ -92,11 +94,15 @@ def run_backtest(
 
     feature_arrays = _as_feature_arrays(features)
     for name, values in feature_arrays.items():
-        array = np.asarray(values)
+        try:
+            array = np.asarray(values, dtype=np.float64)
+        except (TypeError, ValueError):
+            raise ValueError(f"Feature {name!r} must contain numeric values") from None
         if array.ndim != 1 or len(array) != count:
             raise ValueError(f"Feature {name!r} must be a one-dimensional array matching the bars")
         if not np.all(np.isfinite(array)):
             raise ValueError(f"Feature {name!r} must contain only finite values")
+        feature_arrays[name] = array
 
     genome_values = (genome.stop_loss, genome.take_profit, genome.risk_fraction)
     if not all(np.isfinite(value) for value in genome_values):
