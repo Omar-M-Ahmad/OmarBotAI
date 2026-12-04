@@ -114,7 +114,7 @@ def build_features(bars: list[Bar]) -> list[dict[str, float]]:
 
 def features_to_arrays(features: list[dict[str, float]]) -> dict[str, np.ndarray]:
     """Convert row-oriented features once, for fast vectorized genome evaluation."""
-    names = set(FEATURE_NAMES)
+    names: set[str] = set(FEATURE_NAMES)
     for row in features:
         names.update(row)
     return {
